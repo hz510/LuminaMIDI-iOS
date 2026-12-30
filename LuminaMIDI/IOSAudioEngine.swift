@@ -254,7 +254,7 @@ final class IOSAudioEngine: ObservableObject {
 
     private func dispatchEventLocked(_ ev: MidiEvent) {
         switch ev.type {
-        case .noteOn: synth.noteOnChannel(Int32(ev.virtualChannel), key: Int32(ev.data1), velocity: Int32(ev.data2))
+        case .noteOn: synth.note(onChannel: Int32(ev.virtualChannel), key: Int32(ev.data1), velocity: Int32(ev.data2))
         case .noteOff: synth.noteOffChannel(Int32(ev.virtualChannel), key: Int32(ev.data1))
         case .controlChange: synth.controlChangeChannel(Int32(ev.virtualChannel), cc: Int32(ev.data1), value: Int32(ev.data2))
         case .programChange: synth.programChangeChannel(Int32(ev.virtualChannel), bank: ev.isPercussion ? 128 : 0, program: Int32(ev.data1))
@@ -262,6 +262,6 @@ final class IOSAudioEngine: ObservableObject {
         }
     }
 
-    func manualNoteOn(pitch: Int) { synth.noteOnChannel(0, key: Int32(pitch), velocity: 108) }
+    func manualNoteOn(pitch: Int) { synth.note(onChannel: 0, key: Int32(pitch), velocity: 108) }
     func manualNoteOff(pitch: Int) { synth.noteOffChannel(0, key: Int32(pitch)) }
 }
