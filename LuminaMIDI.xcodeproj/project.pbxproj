@@ -1,0 +1,199 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* LuminaMIDIApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* LuminaMIDIApp.swift */; };
+		AA0000020000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* ContentView.swift */; };
+		AA0000030000000000000001 /* MidiParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* MidiParser.swift */; };
+		AA0000040000000000000001 /* IOSAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* IOSAudioEngine.swift */; };
+		AA0000050000000000000001 /* LuminaSynthBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* LuminaSynthBridge.mm */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BB0000010000000000000001 /* LuminaMIDIApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LuminaMIDIApp.swift; sourceTree = "<group>"; };
+		BB0000020000000000000001 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		BB0000030000000000000001 /* MidiParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidiParser.swift; sourceTree = "<group>"; };
+		BB0000040000000000000001 /* IOSAudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSAudioEngine.swift; sourceTree = "<group>"; };
+		BB0000050000000000000001 /* LuminaSynthBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = LuminaSynthBridge.mm; sourceTree = "<group>"; };
+		BB0000060000000000000001 /* LuminaSynthBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = LuminaSynthBridge.h; sourceTree = "<group>"; };
+		BB0000070000000000000001 /* sf2_synth.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = sf2_synth.hpp; sourceTree = "<group>"; };
+		BB0000080000000000000001 /* LuminaMIDI-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "LuminaMIDI-Bridging-Header.h"; sourceTree = "<group>"; };
+		BB0000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		CC0000010000000000000001 /* LuminaMIDI.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LuminaMIDI.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		DD0000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				DD0000020000000000000001 /* LuminaMIDI */,
+				DD0000040000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DD0000020000000000000001 /* LuminaMIDI */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* LuminaMIDIApp.swift */,
+				BB0000020000000000000001 /* ContentView.swift */,
+				BB0000030000000000000001 /* MidiParser.swift */,
+				BB0000040000000000000001 /* IOSAudioEngine.swift */,
+				BB0000080000000000000001 /* LuminaMIDI-Bridging-Header.h */,
+				BB0000090000000000000001 /* Info.plist */,
+				DD0000030000000000000001 /* Cpp */,
+			);
+			path = LuminaMIDI;
+			sourceTree = "<group>";
+		};
+		DD0000030000000000000001 /* Cpp */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000050000000000000001 /* LuminaSynthBridge.mm */,
+				BB0000060000000000000001 /* LuminaSynthBridge.h */,
+				BB0000070000000000000001 /* sf2_synth.hpp */,
+			);
+			path = Cpp;
+			sourceTree = "<group>";
+		};
+		DD0000040000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				CC0000010000000000000001 /* LuminaMIDI.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		EE0000010000000000000001 /* LuminaMIDI */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "LuminaMIDI" */;
+			buildPhases = (
+				EE0000020000000000000001 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LuminaMIDI;
+			productName = LuminaMIDI;
+			productReference = CC0000010000000000000001 /* LuminaMIDI.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EE0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = FF0000010000000000000001 /* Build configuration list for PBXProject "LuminaMIDI" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				zh_CN,
+			);
+			mainGroup = DD0000010000000000000001;
+			productRefGroup = DD0000040000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EE0000010000000000000001 /* LuminaMIDI */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		EE0000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* LuminaMIDIApp.swift in Sources */,
+				AA0000020000000000000001 /* ContentView.swift in Sources */,
+				AA0000030000000000000001 /* MidiParser.swift in Sources */,
+				AA0000040000000000000001 /* IOSAudioEngine.swift in Sources */,
+				AA0000050000000000000001 /* LuminaSynthBridge.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		FF0000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		FF0000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		FF0000050000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = LuminaMIDI/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.luminamidi.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "LuminaMIDI/LuminaMIDI-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		FF0000060000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = LuminaMIDI/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.luminamidi.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "LuminaMIDI/LuminaMIDI-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		FF0000010000000000000001 /* Build configuration list for PBXProject "LuminaMIDI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000030000000000000001 /* Debug */,
+				FF0000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "LuminaMIDI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000050000000000000001 /* Debug */,
+				FF0000060000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = EE00000000000000000001 /* Project object */;
+}
