@@ -15,17 +15,13 @@ jobs:
 
       - name: Build & Package Unsigned .ipa
         run: |
-          echo "=== 当前仓库文件结构 ==="
-          find . -maxdepth 4 -not -path '*/.*'
-
           PROJ_PATH=$(find . -name "LuminaMIDI.xcodeproj" -type d | head -n 1)
           if [ -z "$PROJ_PATH" ]; then
-            echo "错误：仓库中未找到 LuminaMIDI.xcodeproj，请检查是否已上传完整工程！"
+            echo "错误：未找到 LuminaMIDI.xcodeproj"
             exit 1
           fi
 
           PROJ_DIR=$(dirname "$PROJ_PATH")
-          echo "=== 找到工程目录：$PROJ_DIR ==="
           cd "$PROJ_DIR"
 
           xcodebuild -version
@@ -34,14 +30,14 @@ jobs:
             -target LuminaMIDI \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build \
+            CONFIGURATION_BUILD_DIR="$PWD/build_out" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build
 
           mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/LuminaMIDI.app Payload/
+          cp -r build_out/LuminaMIDI.app Payload/
           zip -r -y "$GITHUB_WORKSPACE/LuminaMIDI_Unsigned.ipa" Payload
           ls -lh "$GITHUB_WORKSPACE/LuminaMIDI_Unsigned.ipa"
 
