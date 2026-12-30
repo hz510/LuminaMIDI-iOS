@@ -13,21 +13,52 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build & Package Unsigned .ipa
+      - name: Generate Xcode Project & Build Unsigned .ipa
         run: |
-          PROJ_PATH=$(find . -name "LuminaMIDI.xcodeproj" -type d | head -n 1)
-          if [ -z "$PROJ_PATH" ]; then
-            echo "错误：未找到 LuminaMIDI.xcodeproj"
+          APP_SWIFT=$(find . -name "LuminaMIDIApp.swift" -type f | head -n 1)
+          if [ -z "$APP_SWIFT" ]; then
+            echo "错误：仓库中未找到 LuminaMIDIApp.swift，请确认源码已上传！"
+            find . -maxdepth 4 -not -path '*/.*'
             exit 1
           fi
 
-          PROJ_DIR=$(dirname "$PROJ_PATH")
-          cd "$PROJ_DIR"
+          SRC_DIR=$(dirname "$APP_SWIFT")
+          PROJ_ROOT=$(dirname "$SRC_DIR")
+          SRC_NAME=$(basename "$SRC_DIR")
+          echo "=== 定位到源码目录：$PROJ_ROOT/$SRC_NAME ==="
+          cd "$PROJ_ROOT"
+
+          brew install xcodegen
+
+          cat > project.yml << EOF
+          name: LuminaMIDI
+          options:
+            bundleIdPrefix: com.luminamidi
+            deploymentTarget:
+              iOS: "16.0"
+          targets:
+            LuminaMIDI:
+              type: application
+              platform: iOS
+              sources:
+                - path: $SRC_NAME
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.luminamidi.ios
+                  INFOPLIST_FILE: $SRC_NAME/Info.plist
+                  SWIFT_OBJC_BRIDGING_HEADER: $SRC_NAME/LuminaMIDI-Bridging-Header.h
+                  CLANG_CXX_LANGUAGE_STANDARD: gnu++17
+                  SWIFT_VERSION: "5.0"
+                  TARGETED_DEVICE_FAMILY: "1,2"
+          EOF
+
+          rm -rf LuminaMIDI.xcodeproj
+          xcodegen generate
 
           xcodebuild -version
           xcodebuild \
             -project LuminaMIDI.xcodeproj \
-            -target LuminaMIDI \
+            -scheme LuminaMIDI \
             -configuration Release \
             -sdk iphoneos \
             CONFIGURATION_BUILD_DIR="$PWD/build_out" \
