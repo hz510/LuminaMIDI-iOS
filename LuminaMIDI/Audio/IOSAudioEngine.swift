@@ -11,18 +11,45 @@ final class IOSAudioEngine: ObservableObject {
     private var sourceNode: AVAudioSourceNode?
     private let lock = NSLock()
 
-    // Core Song & Playback State
+    // Internal thread-safe audio state (never mutate @Published on audio thread!)
+    private var rtPlaying: Bool = false
+    private var rtPositionSec: Double = 0.0
+    private var rtDurationSec: Double = 1.0
+    private var rtSpeed: Double = 1.0
+    private var rtTranspose: Int = 0
+    private var rtLoopEnabled: Bool = false
+    private var rtLoopStartSec: Double = 0.0
+    private var rtLoopEndSec: Double = 0.0
+    private var rtSong: MidiSong? = nil
+    private var rtTracks: [MidiTrackInfo] = []
+    private var rtMidiMasterSolo: Bool = false
+    private var rtAudioVolume: Float = 1.0
+    private var rtAudioMuted: Bool = false
+    private var rtAudioSolo: Bool = false
+    private var rtAudioOffsetSec: Double = 0.0
+
+    // Published UI State (updated on Main Thread only)
     @Published var song: MidiSong?
     @Published var tracks: [MidiTrackInfo] = []
     @Published var isPlaying: Bool = false
     @Published var positionSec: Double = 0.0
     @Published var durationSec: Double = 1.0
-    @Published var playbackSpeed: Double = 1.0
-    @Published var transposeSemitones: Int = 0
+    @Published var playbackSpeed: Double = 1.0 {
+        didSet { lock.lock(); rtSpeed = playbackSpeed; lock.unlock() }
+    }
+    @Published var transposeSemitones: Int = 0 {
+        didSet { lock.lock(); rtTranspose = transposeSemitones; lock.unlock() }
+    }
     @Published var reverbWet: Float = 0.28
-    @Published var loopEnabled: Bool = false
-    @Published var loopStartSec: Double = 0.0
-    @Published var loopEndSec: Double = 0.0
+    @Published var loopEnabled: Bool = false {
+        didSet { lock.lock(); rtLoopEnabled = loopEnabled; lock.unlock() }
+    }
+    @Published var loopStartSec: Double = 0.0 {
+        didSet { lock.lock(); rtLoopStartSec = loopStartSec; lock.unlock() }
+    }
+    @Published var loopEndSec: Double = 0.0 {
+        didSet { lock.lock(); rtLoopEndSec = loopEndSec; lock.unlock() }
+    }
     @Published var statusMessage: String = "就绪 — 请点击顶栏导入 MIDI / SF2"
 
     // SoundFonts & Playlist
@@ -38,10 +65,18 @@ final class IOSAudioEngine: ObservableObject {
 
     // Backing Audio Track (MP3 / WAV / M4A / FLAC)
     @Published var audioTrackName: String? = nil
-    @Published var audioVolume: Float = 1.0
-    @Published var audioMuted: Bool = false
-    @Published var audioSolo: Bool = false
-    @Published var audioOffsetSec: Double = 0.0
+    @Published var audioVolume: Float = 1.0 {
+        didSet { lock.lock(); rtAudioVolume = audioVolume; lock.unlock() }
+    }
+    @Published var audioMuted: Bool = false {
+        didSet { lock.lock(); rtAudioMuted = audioMuted; lock.unlock() }
+    }
+    @Published var audioSolo: Bool = false {
+        didSet { lock.lock(); rtAudioSolo = audioSolo; lock.unlock() }
+    }
+    @Published var audioOffsetSec: Double = 0.0 {
+        didSet { lock.lock(); rtAudioOffsetSec = audioOffsetSec; lock.unlock() }
+    }
 
     // Lyrics & Visual Real-Time State
     @Published var lyrics: [LrcLine] = []
@@ -54,8 +89,8 @@ final class IOSAudioEngine: ObservableObject {
     @Published var themeMode: AppThemeMode = .dark
     @Published var lookaheadSec: Double = 5.0
     @Published var enable3D: Bool = true
-    @Published var cameraTilt: Double = 0.42      // 0 (2D) ~ 0.85 (steep 3D)
-    @Published var cameraYaw: Double = 0.0        // -0.5 ~ +0.5 free rotation
+    @Published var cameraTilt: Double = 0.42
+    @Published var cameraYaw: Double = 0.0
     @Published var showSpectrum: Bool = true
     @Published var showStaff: Bool = false
     @Published var showVirtualInstruments: Bool = false
@@ -92,10 +127,17 @@ final class IOSAudioEngine: ObservableObject {
         synth.getSpectrum(&spec, count: 32)
         synth.getMeters(&meters)
         let voices = Int(synth.activeVoiceCount())
+
+        lock.lock()
+        let curPos = rtPositionSec
+        let curPlay = rtPlaying
+        lock.unlock()
+
+        self.positionSec = curPos
+        if self.isPlaying != curPlay { self.isPlaying = curPlay }
         self.spectrumBands = spec
         self.channelMeters = meters
         self.activeVoices = voices
-        self.objectWillChange.send()
     }
 
     private func setupAudioSessionAndEngine() {
@@ -118,32 +160,32 @@ final class IOSAudioEngine: ObservableObject {
                   let outR = abl[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
 
             self.lock.lock()
-            let playing = self.isPlaying
-            let blockStart = self.positionSec
-            let speed = max(0.25, min(2.0, self.playbackSpeed))
+            let playing = self.rtPlaying
+            let blockStart = self.rtPositionSec
+            let speed = max(0.25, min(2.0, self.rtSpeed))
             let dt = (Double(frames) / Self.sampleRate) * speed
 
             if playing {
                 let nextPos = blockStart + dt
-                if let song = self.song {
+                if let song = self.rtSong {
                     while self.eventIndex < song.events.count && song.events[self.eventIndex].timeSec <= nextPos {
                         let ev = song.events[self.eventIndex]
                         self.eventIndex += 1
                         self.dispatchEventLocked(ev)
                     }
                 }
-                if self.loopEnabled && self.loopEndSec > self.loopStartSec + 0.5 && nextPos >= self.loopEndSec {
-                    self.positionSec = self.loopStartSec
+                if self.rtLoopEnabled && self.rtLoopEndSec > self.rtLoopStartSec + 0.5 && nextPos >= self.rtLoopEndSec {
+                    self.rtPositionSec = self.rtLoopStartSec
                     self.synth.allNotesOffImmediate(true)
-                    if let song = self.song {
+                    if let song = self.rtSong {
                         var idx = 0
-                        while idx < song.events.count && song.events[idx].timeSec < self.loopStartSec { idx += 1 }
+                        while idx < song.events.count && song.events[idx].timeSec < self.rtLoopStartSec { idx += 1 }
                         self.eventIndex = idx
                     }
                 } else {
-                    self.positionSec = nextPos
-                    if nextPos >= self.durationSec {
-                        self.isPlaying = false
+                    self.rtPositionSec = nextPos
+                    if nextPos >= self.rtDurationSec {
+                        self.rtPlaying = false
                         self.synth.allNotesOffImmediate(false)
                     }
                 }
@@ -157,10 +199,10 @@ final class IOSAudioEngine: ObservableObject {
             }
 
             let hasAudio = !self.audioSamplesL.isEmpty
-            let anySolo = self.midiMasterSolo || self.audioSolo || self.tracks.contains { $0.solo }
-            let audioAudible = playing && hasAudio && !self.audioMuted && (!anySolo || self.audioSolo)
-            let aGain = self.audioVolume
-            let aOff = self.audioOffsetSec
+            let anySolo = self.rtMidiMasterSolo || self.rtAudioSolo || self.rtTracks.contains { $0.solo }
+            let audioAudible = playing && hasAudio && !self.rtAudioMuted && (!anySolo || self.rtAudioSolo)
+            let aGain = self.rtAudioVolume
+            let aOff = self.rtAudioOffsetSec
             let aCount = self.audioSamplesL.count
 
             for f in 0..<frames {
@@ -222,23 +264,34 @@ final class IOSAudioEngine: ObservableObject {
             let title = url.deletingPathExtension().lastPathComponent
             let parsed = try MidiParser.parse(data: data, title: title)
 
+            let totalDur = max(parsed.durationSec, max(0, self.audioDurationSec + self.audioOffsetSec))
+
             lock.lock()
-            self.isPlaying = false
+            self.rtPlaying = false
             self.synth.resetChannels()
             for t in parsed.tracks {
                 self.synth.configureChannel(Int32(t.virtualChannel), isPercussion: t.isPercussion, bank: Int32(t.bank), program: Int32(t.program), sfId: self.activeSfId)
             }
+            self.rtSong = parsed
+            self.rtTracks = parsed.tracks
+            self.rtPositionSec = 0.0
+            self.eventIndex = 0
+            self.rtLoopEnabled = false
+            self.rtLoopStartSec = 0.0
+            self.rtLoopEndSec = parsed.durationSec
+            self.rtDurationSec = totalDur
+            self.syncMixerLocked(tracksSnapshot: parsed.tracks)
+            self.rtPlaying = true
+            self.lock.unlock()
+
             self.song = parsed
             self.tracks = parsed.tracks
             self.positionSec = 0.0
-            self.eventIndex = 0
             self.loopEnabled = false
             self.loopStartSec = 0.0
             self.loopEndSec = parsed.durationSec
-            self.durationSec = max(parsed.durationSec, max(0, self.audioDurationSec + self.audioOffsetSec))
-            self.syncMixerLocked()
+            self.durationSec = totalDur
             self.isPlaying = true
-            self.lock.unlock()
 
             addToPlaylist(title: title, fileName: dest.lastPathComponent)
             statusMessage = "已加载 MIDI：\(title)（\(parsed.tracks.count) 轨）"
@@ -325,17 +378,26 @@ final class IOSAudioEngine: ObservableObject {
             let left = Array(UnsafeBufferPointer(start: ch[0], count: n))
             let right = Array(UnsafeBufferPointer(start: ch[1], count: n))
 
+            let aDur = Double(n) / Self.sampleRate
+            let newDur = max(self.song?.durationSec ?? 0.0, max(0.0, aDur + self.audioOffsetSec))
+
             lock.lock()
             self.audioSamplesL = left
             self.audioSamplesR = right
-            self.audioDurationSec = Double(n) / Self.sampleRate
+            self.audioDurationSec = aDur
+            self.rtDurationSec = newDur
+            if self.rtSong == nil {
+                self.rtPositionSec = 0.0
+                self.rtPlaying = true
+            }
+            self.lock.unlock()
+
             self.audioTrackName = url.deletingPathExtension().lastPathComponent
-            self.durationSec = max(self.song?.durationSec ?? 0.0, max(0.0, self.audioDurationSec + self.audioOffsetSec))
+            self.durationSec = newDur
             if self.song == nil {
                 self.positionSec = 0.0
                 self.isPlaying = true
             }
-            self.lock.unlock()
             statusMessage = "已导入音频：\(url.lastPathComponent)"
         } catch {
             statusMessage = "音频解码失败：\(error.localizedDescription)"
@@ -354,29 +416,33 @@ final class IOSAudioEngine: ObservableObject {
 
     func togglePlayPause() {
         lock.lock()
-        isPlaying.toggle()
-        if !isPlaying { synth.allNotesOffImmediate(false) }
+        rtPlaying.toggle()
+        let nowPlaying = rtPlaying
+        if !nowPlaying { synth.allNotesOffImmediate(false) }
         lock.unlock()
+        isPlaying = nowPlaying
     }
 
     func seek(to sec: Double) {
         lock.lock()
-        let clamped = max(0.0, min(sec, durationSec))
-        positionSec = clamped
+        let clamped = max(0.0, min(sec, rtDurationSec))
+        rtPositionSec = clamped
         synth.allNotesOffImmediate(true)
-        if let song = song {
+        if let song = rtSong {
             var idx = 0
             while idx < song.events.count && song.events[idx].timeSec < clamped { idx += 1 }
             eventIndex = idx
         }
         lock.unlock()
+        positionSec = clamped
     }
 
     func setTrackProgram(trackIndex: Int, program: Int) {
         guard tracks.indices.contains(trackIndex) else { return }
-        lock.lock()
         tracks[trackIndex].program = program
         let t = tracks[trackIndex]
+        lock.lock()
+        rtTracks = tracks
         synth.sendProgramChangeCh(Int32(t.virtualChannel), bank: Int32(t.bank), program: Int32(program))
         lock.unlock()
     }
@@ -387,25 +453,43 @@ final class IOSAudioEngine: ObservableObject {
     }
 
     func syncMixer() {
+        let snapshot = tracks
+        let mVol = midiMasterVolume
+        let mMute = midiMasterMuted
+        let mSolo = midiMasterSolo
+        let aSolo = audioSolo
         lock.lock()
-        syncMixerLocked()
+        rtTracks = snapshot
+        rtMidiMasterSolo = mSolo
+        rtAudioSolo = aSolo
+        syncMixerLocked(tracksSnapshot: snapshot, masterVol: mVol, masterMuted: mMute, masterSolo: mSolo, audioSoloFlag: aSolo)
         lock.unlock()
     }
 
-    private func syncMixerLocked() {
-        let anyMidiSolo = tracks.contains { $0.solo }
-        let anySolo = anyMidiSolo || midiMasterSolo || audioSolo
-        synth.setMasterGain(min(3.0, max(0.0, midiMasterVolume)))
-        for t in tracks {
-            let allowed = !anySolo || t.solo || (midiMasterSolo && !anyMidiSolo)
-            let effMute = midiMasterMuted || t.muted || !allowed
+    private func syncMixerLocked(
+        tracksSnapshot: [MidiTrackInfo],
+        masterVol: Float? = nil,
+        masterMuted: Bool? = nil,
+        masterSolo: Bool? = nil,
+        audioSoloFlag: Bool? = nil
+    ) {
+        let mVol = masterVol ?? midiMasterVolume
+        let mMute = masterMuted ?? midiMasterMuted
+        let mSolo = masterSolo ?? rtMidiMasterSolo
+        let aSolo = audioSoloFlag ?? rtAudioSolo
+        let anyMidiSolo = tracksSnapshot.contains { $0.solo }
+        let anySolo = anyMidiSolo || mSolo || aSolo
+        synth.setMasterGain(min(3.0, max(0.0, mVol)))
+        for t in tracksSnapshot {
+            let allowed = !anySolo || t.solo || (mSolo && !anyMidiSolo)
+            let effMute = mMute || t.muted || !allowed
             synth.setChannelMuted(Int32(t.virtualChannel), muted: effMute)
             synth.setChannelGain(Int32(t.virtualChannel), gain: min(3.0, max(0.0, t.volume)))
         }
     }
 
     private func dispatchEventLocked(_ ev: MidiEvent) {
-        let key = ev.isPercussion ? ev.data1 : max(0, min(127, ev.data1 + transposeSemitones))
+        let key = ev.isPercussion ? ev.data1 : max(0, min(127, ev.data1 + rtTranspose))
         switch ev.type {
         case .noteOn:
             synth.triggerNote(onCh: Int32(ev.virtualChannel), key: Int32(key), velocity: Int32(ev.data2))
