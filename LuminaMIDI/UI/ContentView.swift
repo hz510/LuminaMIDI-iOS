@@ -35,13 +35,13 @@ struct ContentView: View {
                 // Layer 1: Full-Bleed Obsidian + Background + 2D/3D Piano Roll + Realistic Keyboard (sits cleanly above dockReserve!)
                 PianoRollCanvasView(bottomInset: dockReserve)
 
-                // Layer 2: Non-Interactive Real-Time Spectrum Visualizer Overlay (floats behind stage panel, above keyboard)
+                // Layer 2: Non-Interactive Real-Time Spectrum Visualizer Overlay (positioned in the upper stage, matching Android v26)
                 if engine.showVisualizer {
                     SpectrumVisualizerView()
-                        .frame(height: isLandscape ? 130 : 180)
+                        .frame(height: isLandscape ? 115 : 155)
                         .padding(.horizontal, sidePad)
-                        .padding(.bottom, dockReserve + (isLandscape ? 88 : 112))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.top, 64)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .allowsHitTesting(false)
                 }
 

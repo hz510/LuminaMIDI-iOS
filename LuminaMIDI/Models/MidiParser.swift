@@ -41,6 +41,7 @@ enum MidiParser {
         var rawTracks: [(String, [RawEv])] = []
         var timeSigNum = 4
         var timeSigDen = 4
+        var hasMetaKey = false
         var keyFifths = 0
         var keyMinor = false
 
@@ -88,6 +89,7 @@ enum MidiParser {
                         timeSigNum = max(1, Int(bytes[pos]))
                         timeSigDen = 1 << min(5, Int(bytes[pos + 1]))
                     } else if meta == 0x59 && mEnd - pos >= 2 {
+                        hasMetaKey = true
                         keyFifths = Int(Int8(bitPattern: bytes[pos]))
                         keyMinor = (bytes[pos + 1] != 0)
                     }
@@ -266,6 +268,28 @@ enum MidiParser {
         allEvents.sort { $0.timeSec < $1.timeSec }
         allNotes.sort { $0.startSec < $1.startSec }
 
+        if !hasMetaKey && !allNotes.isEmpty {
+            var pcWeights = [Double](repeating: 0.0, count: 12)
+            for n in allNotes where !n.isPercussion {
+                let pc = ((n.pitch % 12) + 12) % 12
+                pcWeights[pc] += max(0.05, n.endSec - n.startSec)
+            }
+            let majProf = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+            let minProf = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+            let majToFifths = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5]
+            let minToFifths = [-3, 4, -1, 6, 1, -4, 3, -2, 5, 0, -5, 2]
+            var bestScore = -1e9
+            for root in 0..<12 {
+                var sMaj = 0.0, sMin = 0.0
+                for i in 0..<12 {
+                    let w = pcWeights[(root + i) % 12]
+                    sMaj += w * majProf[i]
+                    sMin += w * minProf[i]
+                }
+                if sMaj > bestScore { bestScore = sMaj; keyFifths = majToFifths[root]; keyMinor = false }
+                if sMin > bestScore { bestScore = sMin; keyFifths = minToFifths[root]; keyMinor = true }
+            }
+        }
         let majNames = ["Cb","Gb","Db","Ab","Eb","Bb","F","C","G","D","A","E","B","F#","C#"]
         let minNames = ["Ab","Eb","Bb","F","C","G","D","A","E","B","F#","C#","G#","D#","A#"]
         let kIdx = max(0, min(14, keyFifths + 7))
