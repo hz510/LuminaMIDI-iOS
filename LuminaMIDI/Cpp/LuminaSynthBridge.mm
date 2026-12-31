@@ -29,14 +29,14 @@
     _synth->setSampleRate(sampleRate);
 }
 
-- (int)loadSoundFontAtPath:(NSString *)filePath {
+- (int)loadSoundFontPath:(NSString *)filePath {
     int fd = open([filePath fileSystemRepresentation], O_RDONLY);
     if (fd < 0) return -1;
     return _synth->loadFromFd(fd);
 }
 
 - (NSString *)lastError {
-    return [NSString stringWithUTF8String:_synth->getLastError().c_str()];
+    return [NSString stringWithUTF8String:_synth->getLastError().c_str()] ?: @"";
 }
 
 - (void)unloadSoundFont:(int)sfId {
@@ -47,8 +47,18 @@
     _synth->setDefaultSoundFont(sfId);
 }
 
-- (NSString *)soundFontNameForId:(int)sfId {
-    return [NSString stringWithUTF8String:_synth->getSoundFontName(sfId).c_str()];
+- (NSString *)soundFontName:(int)sfId {
+    return [NSString stringWithUTF8String:_synth->getSoundFontName(sfId).c_str()] ?: @"SoundFont";
+}
+
+- (NSArray<NSString *> *)soundFontPresets:(int)sfId {
+    auto presets = _synth->getPresets(sfId);
+    NSMutableArray<NSString *> *arr = [NSMutableArray arrayWithCapacity:presets.size()];
+    for (const auto &p : presets) {
+        NSString *nm = [NSString stringWithUTF8String:p.name.c_str()] ?: @"Preset";
+        [arr addObject:[NSString stringWithFormat:@"%d|%d|%@", p.bank, p.program, nm]];
+    }
+    return arr;
 }
 
 - (void)resetChannels {
@@ -59,15 +69,19 @@
     _synth->configureChannel(ch, isPercussion, bank, program, sfId);
 }
 
+- (void)assignChannel:(int)ch sfId:(int)sfId bank:(int)bank program:(int)program {
+    _synth->setChannelSoundFont(ch, sfId, bank, program);
+}
+
 - (void)allNotesOffImmediate:(BOOL)immediate {
     _synth->allNotesOff(immediate);
 }
 
-- (void)triggerNoteOnCh:(int)ch key:(int)key velocity:(int)vel {
+- (void)noteStartCh:(int)ch key:(int)key velocity:(int)vel {
     _synth->noteOn(ch, key, vel);
 }
 
-- (void)triggerNoteOffCh:(int)ch key:(int)key {
+- (void)noteStopCh:(int)ch key:(int)key {
     _synth->noteOff(ch, key);
 }
 
@@ -109,6 +123,10 @@
 
 - (void)getSpectrum:(float *)outBands count:(int)count {
     _synth->getSpectrum(outBands, count);
+}
+
+- (void)getWaveform:(float *)outSamples count:(int)count {
+    _synth->getWaveform(outSamples, count);
 }
 
 - (int)activeVoiceCount {

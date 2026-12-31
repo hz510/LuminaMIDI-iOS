@@ -8,7 +8,7 @@ struct LuminaMIDIApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(engine)
-                .preferredColorScheme(engine.themeMode == .dark ? .dark : .light)
+                .preferredColorScheme(.dark)
         }
     }
 }

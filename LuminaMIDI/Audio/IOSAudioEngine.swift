@@ -2,14 +2,12 @@ import Foundation
 import AVFoundation
 import Combine
 import SwiftUI
-
-struct SavedSoundFontRecord: Codable, Equatable {
-    let fileName: String
-    let displayName: String
-}
+import UIKit
 
 final class IOSAudioEngine: ObservableObject {
     static let sampleRate: Double = 44100.0
+    static let livePianoCh: Int32 = 30
+    static let liveDrumCh: Int32 = 31
 
     private let synth = LuminaSynthBridge.shared()
     private let avEngine = AVAudioEngine()
@@ -17,15 +15,15 @@ final class IOSAudioEngine: ObservableObject {
     private let lock = NSLock()
     private let defaults = UserDefaults.standard
 
-    // Real-time thread-only state
+    // Thread-safe Real-Time Audio State
     private var rtPlaying: Bool = false
     private var rtPositionSec: Double = 0.0
     private var rtDurationSec: Double = 1.0
     private var rtSpeed: Double = 1.0
     private var rtTranspose: Int = 0
-    private var rtLoopEnabled: Bool = false
-    private var rtLoopStartSec: Double = 0.0
-    private var rtLoopEndSec: Double = 0.0
+    private var rtAbEnabled: Bool = false
+    private var rtAbStartSec: Double? = nil
+    private var rtAbEndSec: Double? = nil
     private var rtSong: MidiSong? = nil
     private var rtTracks: [MidiTrackInfo] = []
     private var rtMidiMasterSolo: Bool = false
@@ -33,114 +31,186 @@ final class IOSAudioEngine: ObservableObject {
     private var rtAudioMuted: Bool = false
     private var rtAudioSolo: Bool = false
     private var rtAudioOffsetSec: Double = 0.0
+    private var rtAudioMeter: Float = 0.0
+    private var rtSongFinishedFlag: Bool = false
 
-    // Published UI State (Main Thread only)
-    @Published var song: MidiSong?
+    // Published Core Playback State (Main Thread only)
+    @Published var song: MidiSong? = nil
+    @Published var currentFileName: String? = nil
     @Published var tracks: [MidiTrackInfo] = []
     @Published var isPlaying: Bool = false
+    @Published var isLoading: Bool = false
     @Published var positionSec: Double = 0.0
     @Published var durationSec: Double = 1.0
+    @Published var currentBpm: Double = 120.0
     @Published var playbackSpeed: Double = 1.0 {
         didSet { lock.lock(); rtSpeed = playbackSpeed; lock.unlock() }
     }
     @Published var transposeSemitones: Int = 0 {
         didSet { lock.lock(); rtTranspose = transposeSemitones; lock.unlock() }
     }
-    @Published var reverbWet: Float = 0.28 {
-        didSet { defaults.set(reverbWet, forKey: "lm_reverbWet") }
+    @Published var abLoopEnabled: Bool = false {
+        didSet { lock.lock(); rtAbEnabled = abLoopEnabled; lock.unlock() }
     }
-    @Published var loopEnabled: Bool = false {
-        didSet { lock.lock(); rtLoopEnabled = loopEnabled; lock.unlock() }
+    @Published var abLoopStartSec: Double? = nil {
+        didSet { lock.lock(); rtAbStartSec = abLoopStartSec; lock.unlock() }
     }
-    @Published var loopStartSec: Double = 0.0 {
-        didSet { lock.lock(); rtLoopStartSec = loopStartSec; lock.unlock() }
+    @Published var abLoopEndSec: Double? = nil {
+        didSet { lock.lock(); rtAbEndSec = abLoopEndSec; lock.unlock() }
     }
-    @Published var loopEndSec: Double = 0.0 {
-        didSet { lock.lock(); rtLoopEndSec = loopEndSec; lock.unlock() }
+    @Published var playMode: PlayMode = .sequential {
+        didSet { if !isRestoring { defaults.set(playMode.rawValue, forKey: "lm5_playMode") } }
     }
-    @Published var statusMessage: String = "就绪 — 请点击顶栏导入 MIDI / SF2"
 
-    // SoundFonts & Playlist
+    // Master & Reverb
+    @Published var masterGain: Float = 1.0 {
+        didSet {
+            synth.setMasterGain(min(3.0, max(0.0, masterGain * midiMasterVolume)))
+            if !isRestoring { defaults.set(masterGain, forKey: "lm5_masterGain") }
+        }
+    }
+    @Published var reverbWet: Float = 0.24 {
+        didSet {
+            synth.setReverbWet(min(0.85, max(0.0, reverbWet)))
+            if !isRestoring { defaults.set(reverbWet, forKey: "lm5_reverbWet") }
+        }
+    }
+
+    // Multi-SF2 & Playlist
     @Published var soundFonts: [SoundFontEntry] = []
-    @Published var activeSfId: Int32 = -1
+    @Published var defaultSfId: Int32 = -1
     @Published var sf2Name: String = "内置合成器 (未加载SF2)"
     @Published var playlist: [PlaylistEntry] = []
+    @Published var statusMessage: String = ""
 
     // MIDI Master Bus (0% - 300%)
     @Published var midiMasterVolume: Float = 1.0 {
-        didSet { defaults.set(midiMasterVolume, forKey: "lm_midiMasterVol") }
+        didSet {
+            if !isRestoring { defaults.set(midiMasterVolume, forKey: "lm5_midiMasterVol") }
+            syncMixer()
+        }
     }
-    @Published var midiMasterMuted: Bool = false
-    @Published var midiMasterSolo: Bool = false
+    @Published var midiMasterMuted: Bool = false {
+        didSet {
+            if !isRestoring { defaults.set(midiMasterMuted, forKey: "lm5_midiMasterMuted") }
+            syncMixer()
+        }
+    }
+    @Published var midiMasterSolo: Bool = false {
+        didSet {
+            if !isRestoring { defaults.set(midiMasterSolo, forKey: "lm5_midiMasterSolo") }
+            syncMixer()
+        }
+    }
 
-    // Backing Audio Track
+    // Backing Audio Track (MP3 / WAV / M4A / FLAC)
     @Published var audioTrackName: String? = nil
+    @Published var audioTrackFileName: String? = nil
     @Published var audioVolume: Float = 1.0 {
-        didSet { lock.lock(); rtAudioVolume = audioVolume; lock.unlock() }
+        didSet {
+            lock.lock(); rtAudioVolume = audioVolume; lock.unlock()
+            saveCurrentSongAudioRecord()
+        }
     }
     @Published var audioMuted: Bool = false {
-        didSet { lock.lock(); rtAudioMuted = audioMuted; lock.unlock() }
+        didSet {
+            lock.lock(); rtAudioMuted = audioMuted; lock.unlock()
+            syncMixer()
+            saveCurrentSongAudioRecord()
+        }
     }
     @Published var audioSolo: Bool = false {
-        didSet { lock.lock(); rtAudioSolo = audioSolo; lock.unlock() }
+        didSet {
+            lock.lock(); rtAudioSolo = audioSolo; lock.unlock()
+            syncMixer()
+            saveCurrentSongAudioRecord()
+        }
     }
     @Published var audioOffsetSec: Double = 0.0 {
-        didSet { lock.lock(); rtAudioOffsetSec = audioOffsetSec; lock.unlock() }
+        didSet {
+            lock.lock(); rtAudioOffsetSec = audioOffsetSec; lock.unlock()
+            recalcDuration()
+            saveCurrentSongAudioRecord()
+        }
     }
+    @Published var audioMeter: Float = 0.0
 
-    // Lyrics & Meters
-    @Published var lyrics: [LrcLine] = []
-    @Published var spectrumBands: [Float] = Array(repeating: 0, count: 32)
+    // Lyrics & Visual Telemetry
+    @Published var externalLyrics: [LrcLine]? = nil
+    @Published var spectrumBands: [Float] = Array(repeating: 0, count: 48)
+    @Published var waveformSamples: [Float] = Array(repeating: 0, count: 128)
     @Published var channelMeters: [Float] = Array(repeating: 0, count: 32)
     @Published var activeVoices: Int = 0
+    @Published var manualPressedKeys: Set<Int> = []
 
-    // Persisted Visual & Layout Settings
-    @Published var noteStyle: NoteBarStyle = .kimiMeteor {
-        didSet { defaults.set(noteStyle.rawValue, forKey: "lm_noteStyle") }
+    // Persisted Visual & Stage Settings
+    @Published var rollMode: PianoRollMode = .waterfall {
+        didSet { if !isRestoring { defaults.set(rollMode.rawValue, forKey: "lm5_rollMode") } }
     }
-    @Published var themeMode: AppThemeMode = .dark {
-        didSet { defaults.set(themeMode.rawValue, forKey: "lm_themeMode") }
+    @Published var view3D: PianoView3D = .stage3D {
+        didSet { if !isRestoring { defaults.set(view3D.rawValue, forKey: "lm5_view3D") } }
     }
-    @Published var lookaheadSec: Double = 5.0 {
-        didSet { defaults.set(lookaheadSec, forKey: "lm_lookahead") }
+    @Published var freeYaw: Double = 0.0
+    @Published var freePitch: Double = 0.45
+    @Published var noteBarStyle: NoteBarStyle = .kimiMeteor {
+        didSet { if !isRestoring { defaults.set(noteBarStyle.rawValue, forKey: "lm5_noteBarStyle") } }
     }
-    @Published var enable3D: Bool = true {
-        didSet { defaults.set(enable3D, forKey: "lm_enable3D") }
+    @Published var noteColorPalette: NoteColorPalette = .morandi {
+        didSet {
+            if !isRestoring { defaults.set(noteColorPalette.rawValue, forKey: "lm5_notePalette") }
+            recolorTracksForPalette()
+        }
     }
-    @Published var cameraTilt: Double = 0.42 {
-        didSet { defaults.set(cameraTilt, forKey: "lm_cameraTilt") }
+    @Published var visualizerStyle: VisualizerStyle = .glassBars {
+        didSet { if !isRestoring { defaults.set(visualizerStyle.rawValue, forKey: "lm5_visStyle") } }
     }
-    @Published var cameraYaw: Double = 0.0
-    @Published var showSpectrum: Bool = true {
-        didSet { defaults.set(showSpectrum, forKey: "lm_showSpectrum") }
+    @Published var stagePanelTab: StagePanelTab = .none {
+        didSet { if !isRestoring { defaults.set(stagePanelTab.rawValue, forKey: "lm5_stageTab") } }
     }
-    @Published var showStaff: Bool = false {
-        didSet { defaults.set(showStaff, forKey: "lm_showStaff") }
+    @Published var lookaheadSec: Double = 6.0 {
+        didSet { if !isRestoring { defaults.set(lookaheadSec, forKey: "lm5_lookahead") } }
     }
-    @Published var showVirtualInstruments: Bool = false {
-        didSet { defaults.set(showVirtualInstruments, forKey: "lm_showVirtualInst") }
+    @Published var full88Keys: Bool = false {
+        didSet { if !isRestoring { defaults.set(full88Keys, forKey: "lm5_full88") } }
+    }
+    @Published var enableParticles: Bool = true {
+        didSet { if !isRestoring { defaults.set(enableParticles, forKey: "lm5_particles") } }
+    }
+    @Published var enableGlow: Bool = true {
+        didSet { if !isRestoring { defaults.set(enableGlow, forKey: "lm5_glow") } }
+    }
+    @Published var showVisualizer: Bool = true {
+        didSet { if !isRestoring { defaults.set(showVisualizer, forKey: "lm5_showVis") } }
     }
     @Published var showLyrics: Bool = true {
-        didSet { defaults.set(showLyrics, forKey: "lm_showLyrics") }
-    }
-    @Published var showKeyboard: Bool = true {
-        didSet { defaults.set(showKeyboard, forKey: "lm_showKeyboard") }
+        didSet { if !isRestoring { defaults.set(showLyrics, forKey: "lm5_showLyrics") } }
     }
 
-    // Custom Background Image (persisted to Documents/custom_bg.jpg)
+    // Custom Background Image & Transform
     @Published var backgroundImage: UIImage? = nil {
         didSet { saveBackgroundImage() }
     }
     @Published var bgScale: CGFloat = 1.0 {
-        didSet { defaults.set(Double(bgScale), forKey: "lm_bgScale") }
+        didSet { if !isRestoring { defaults.set(Double(bgScale), forKey: "lm5_bgScale") } }
     }
-    @Published var bgOffsetX: CGFloat = 0.0
-    @Published var bgOffsetY: CGFloat = 0.0
-    @Published var bgOpacity: Double = 0.55 {
-        didSet { defaults.set(bgOpacity, forKey: "lm_bgOpacity") }
+    @Published var bgOffsetX: CGFloat = 0.0 {
+        didSet { if !isRestoring { defaults.set(Double(bgOffsetX), forKey: "lm5_bgOffX") } }
     }
-    @Published var bgBlur: CGFloat = 0.0 {
-        didSet { defaults.set(Double(bgBlur), forKey: "lm_bgBlur") }
+    @Published var bgOffsetY: CGFloat = 0.0 {
+        didSet { if !isRestoring { defaults.set(Double(bgOffsetY), forKey: "lm5_bgOffY") } }
+    }
+    @Published var bgDimAlpha: Double = 0.42 {
+        didSet { if !isRestoring { defaults.set(bgDimAlpha, forKey: "lm5_bgDim") } }
+    }
+
+    var activeLyrics: [LrcLine] {
+        if let ext = externalLyrics, !ext.isEmpty { return ext }
+        return song?.embeddedLyrics ?? []
+    }
+
+    var isCurrentFavorite: Bool {
+        guard let fn = currentFileName else { return false }
+        return playlist.first(where: { $0.fileName == fn })?.isFavorite ?? false
     }
 
     private var audioSamplesL: [Float] = []
@@ -156,9 +226,10 @@ final class IOSAudioEngine: ObservableObject {
         loadSavedPlaylist()
         setupAudioSessionAndEngine()
         restoreSavedSoundFonts()
+        restoreLastPlayedSong()
         uiTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
             guard let self = self else { return }
-            self.pollVisualMeters()
+            self.pollVisualTelemetry()
         }
     }
 
@@ -169,21 +240,28 @@ final class IOSAudioEngine: ObservableObject {
     private func restorePersistedSettings() {
         isRestoring = true
         defer { isRestoring = false }
-        if let raw = defaults.string(forKey: "lm_noteStyle"), let s = NoteBarStyle(rawValue: raw) { noteStyle = s }
-        if let raw = defaults.string(forKey: "lm_themeMode"), let t = AppThemeMode(rawValue: raw) { themeMode = t }
-        if defaults.object(forKey: "lm_lookahead") != nil { lookaheadSec = max(2.0, min(10.0, defaults.double(forKey: "lm_lookahead"))) }
-        if defaults.object(forKey: "lm_enable3D") != nil { enable3D = defaults.bool(forKey: "lm_enable3D") }
-        if defaults.object(forKey: "lm_cameraTilt") != nil { cameraTilt = defaults.double(forKey: "lm_cameraTilt") }
-        if defaults.object(forKey: "lm_showSpectrum") != nil { showSpectrum = defaults.bool(forKey: "lm_showSpectrum") }
-        if defaults.object(forKey: "lm_showStaff") != nil { showStaff = defaults.bool(forKey: "lm_showStaff") }
-        if defaults.object(forKey: "lm_showVirtualInst") != nil { showVirtualInstruments = defaults.bool(forKey: "lm_showVirtualInst") }
-        if defaults.object(forKey: "lm_showLyrics") != nil { showLyrics = defaults.bool(forKey: "lm_showLyrics") }
-        if defaults.object(forKey: "lm_showKeyboard") != nil { showKeyboard = defaults.bool(forKey: "lm_showKeyboard") }
-        if defaults.object(forKey: "lm_reverbWet") != nil { reverbWet = defaults.float(forKey: "lm_reverbWet") }
-        if defaults.object(forKey: "lm_midiMasterVol") != nil { midiMasterVolume = defaults.float(forKey: "lm_midiMasterVol") }
-        if defaults.object(forKey: "lm_bgScale") != nil { bgScale = CGFloat(defaults.double(forKey: "lm_bgScale")) }
-        if defaults.object(forKey: "lm_bgOpacity") != nil { bgOpacity = defaults.double(forKey: "lm_bgOpacity") }
-        if defaults.object(forKey: "lm_bgBlur") != nil { bgBlur = CGFloat(defaults.double(forKey: "lm_bgBlur")) }
+        if let raw = defaults.string(forKey: "lm5_playMode"), let v = PlayMode(rawValue: raw) { playMode = v }
+        if let raw = defaults.string(forKey: "lm5_rollMode"), let v = PianoRollMode(rawValue: raw) { rollMode = v }
+        if let raw = defaults.string(forKey: "lm5_view3D"), let v = PianoView3D(rawValue: raw) { view3D = v }
+        if let raw = defaults.string(forKey: "lm5_noteBarStyle"), let v = NoteBarStyle(rawValue: raw) { noteBarStyle = v }
+        if let raw = defaults.string(forKey: "lm5_notePalette"), let v = NoteColorPalette(rawValue: raw) { noteColorPalette = v }
+        if let raw = defaults.string(forKey: "lm5_visStyle"), let v = VisualizerStyle(rawValue: raw) { visualizerStyle = v }
+        if let raw = defaults.string(forKey: "lm5_stageTab"), let v = StagePanelTab(rawValue: raw) { stagePanelTab = v }
+        if defaults.object(forKey: "lm5_lookahead") != nil { lookaheadSec = max(1.0, min(30.0, defaults.double(forKey: "lm5_lookahead"))) }
+        if defaults.object(forKey: "lm5_full88") != nil { full88Keys = defaults.bool(forKey: "lm5_full88") }
+        if defaults.object(forKey: "lm5_particles") != nil { enableParticles = defaults.bool(forKey: "lm5_particles") }
+        if defaults.object(forKey: "lm5_glow") != nil { enableGlow = defaults.bool(forKey: "lm5_glow") }
+        if defaults.object(forKey: "lm5_showVis") != nil { showVisualizer = defaults.bool(forKey: "lm5_showVis") }
+        if defaults.object(forKey: "lm5_showLyrics") != nil { showLyrics = defaults.bool(forKey: "lm5_showLyrics") }
+        if defaults.object(forKey: "lm5_masterGain") != nil { masterGain = defaults.float(forKey: "lm5_masterGain") }
+        if defaults.object(forKey: "lm5_reverbWet") != nil { reverbWet = defaults.float(forKey: "lm5_reverbWet") }
+        if defaults.object(forKey: "lm5_midiMasterVol") != nil { midiMasterVolume = defaults.float(forKey: "lm5_midiMasterVol") }
+        if defaults.object(forKey: "lm5_midiMasterMuted") != nil { midiMasterMuted = defaults.bool(forKey: "lm5_midiMasterMuted") }
+        if defaults.object(forKey: "lm5_midiMasterSolo") != nil { midiMasterSolo = defaults.bool(forKey: "lm5_midiMasterSolo") }
+        if defaults.object(forKey: "lm5_bgScale") != nil { bgScale = CGFloat(defaults.double(forKey: "lm5_bgScale")) }
+        if defaults.object(forKey: "lm5_bgOffX") != nil { bgOffsetX = CGFloat(defaults.double(forKey: "lm5_bgOffX")) }
+        if defaults.object(forKey: "lm5_bgOffY") != nil { bgOffsetY = CGFloat(defaults.double(forKey: "lm5_bgOffY")) }
+        if defaults.object(forKey: "lm5_bgDim") != nil { bgDimAlpha = defaults.double(forKey: "lm5_bgDim") }
 
         let bgUrl = docsDir().appendingPathComponent("custom_bg.jpg")
         if let data = try? Data(contentsOf: bgUrl), let img = UIImage(data: data) {
@@ -194,65 +272,148 @@ final class IOSAudioEngine: ObservableObject {
     private func saveBackgroundImage() {
         if isRestoring { return }
         let bgUrl = docsDir().appendingPathComponent("custom_bg.jpg")
-        if let img = backgroundImage, let data = img.jpegData(compressionQuality: 0.85) {
+        if let img = backgroundImage, let data = img.jpegData(compressionQuality: 0.88) {
             try? data.write(to: bgUrl)
         } else {
             try? FileManager.default.removeItem(at: bgUrl)
         }
     }
 
-    private func saveSoundFontsList() {
-        let records = soundFonts.map { SavedSoundFontRecord(fileName: URL(fileURLWithPath: $0.path).lastPathComponent, displayName: $0.name) }
-        if let data = try? JSONEncoder().encode(records) {
-            defaults.set(data, forKey: "lm_saved_sf2_list")
+    func resetBackgroundTransform() {
+        bgScale = 1.0
+        bgOffsetX = 0.0
+        bgOffsetY = 0.0
+        bgDimAlpha = 0.42
+    }
+
+    private func recolorTracksForPalette() {
+        for i in tracks.indices {
+            tracks[i].color = GmInstruments.colorForTrack(i, palette: noteColorPalette)
         }
-        if let active = soundFonts.first(where: { $0.id == activeSfId }) {
-            defaults.set(URL(fileURLWithPath: active.path).lastPathComponent, forKey: "lm_active_sf2_file")
+    }
+
+    private func parsePresets(sfId: Int32) -> [Sf2Preset] {
+        let rawList = synth.soundFontPresets(sfId)
+        return rawList.compactMap { line -> Sf2Preset? in
+            let parts = line.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3 else { return nil }
+            let bank = Int(parts[0]) ?? 0
+            let prog = Int(parts[1]) ?? 0
+            let name = String(parts[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return Sf2Preset(bank: bank, program: prog, name: name.isEmpty ? "Preset \(prog)" : name)
+        }
+    }
+
+    private func saveSoundFontsList() {
+        let records = soundFonts.map { SavedSoundFontRecord(fileName: $0.fileName, displayName: $0.name) }
+        if let data = try? JSONEncoder().encode(records) {
+            defaults.set(data, forKey: "lm5_saved_sf2_list")
+        }
+        if let active = soundFonts.first(where: { $0.id == defaultSfId }) {
+            defaults.set(active.fileName, forKey: "lm5_default_sf2_file")
         } else {
-            defaults.removeObject(forKey: "lm_active_sf2_file")
+            defaults.removeObject(forKey: "lm5_default_sf2_file")
         }
     }
 
     private func restoreSavedSoundFonts() {
-        guard let data = defaults.data(forKey: "lm_saved_sf2_list"),
+        guard let data = defaults.data(forKey: "lm5_saved_sf2_list"),
               let records = try? JSONDecoder().decode([SavedSoundFontRecord].self, from: data) else { return }
-        let activeFile = defaults.string(forKey: "lm_active_sf2_file")
+        let defFile = defaults.string(forKey: "lm5_default_sf2_file")
         for rec in records {
             let url = docsDir().appendingPathComponent(rec.fileName)
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
             let sizeBytes = (attrs?[.size] as? NSNumber)?.doubleValue ?? 0
-            let sfId = synth.loadSoundFont(atPath: url.path)
+            let sfId = synth.loadSoundFontPath(url.path)
             if sfId > 0 {
-                let name = synth.soundFontName(forId: sfId)
-                let finalName = name.isEmpty ? rec.displayName : name
-                soundFonts.append(SoundFontEntry(id: sfId, name: finalName, path: url.path, sizeMB: sizeBytes / (1024 * 1024)))
-                if rec.fileName == activeFile || activeSfId < 0 {
+                let rawName = synth.soundFontName(sfId)
+                let finalName = rawName.isEmpty ? rec.displayName : rawName
+                let presets = parsePresets(sfId: sfId)
+                let entry = SoundFontEntry(id: sfId, fileName: rec.fileName, name: finalName, path: url.path, sizeMB: sizeBytes / (1024 * 1024), presets: presets)
+                soundFonts.append(entry)
+                if rec.fileName == defFile || defaultSfId < 0 {
                     synth.setDefaultSoundFont(sfId)
-                    activeSfId = sfId
+                    defaultSfId = sfId
                     sf2Name = finalName
                 }
             }
         }
+        configureLiveChannels()
     }
 
-    private func pollVisualMeters() {
-        var spec = [Float](repeating: 0, count: 32)
+    private func restoreLastPlayedSong() {
+        if let lastFn = defaults.string(forKey: "lm5_last_song_file") {
+            let url = docsDir().appendingPathComponent(lastFn)
+            if FileManager.default.fileExists(atPath: url.path) {
+                loadMidiFromLocal(dest: url, autoPlay: false)
+                return
+            }
+        }
+        if let first = playlist.first {
+            let url = docsDir().appendingPathComponent(first.fileName)
+            if FileManager.default.fileExists(atPath: url.path) {
+                loadMidiFromLocal(dest: url, autoPlay: false)
+            }
+        }
+    }
+
+    private func configureLiveChannels() {
+        synth.configureChannel(Self.livePianoCh, isPercussion: false, bank: 0, program: 0, sfId: defaultSfId)
+        synth.configureChannel(Self.liveDrumCh, isPercussion: true, bank: 128, program: 0, sfId: defaultSfId)
+    }
+
+    private func pollVisualTelemetry() {
+        var spec = [Float](repeating: 0, count: 48)
+        var wave = [Float](repeating: 0, count: 128)
         var meters = [Float](repeating: 0, count: 32)
-        synth.getSpectrum(&spec, count: 32)
+        synth.getSpectrum(&spec, count: 48)
+        synth.getWaveform(&wave, count: 128)
         synth.getMeters(&meters)
         let voices = Int(synth.activeVoiceCount())
 
         lock.lock()
         let curPos = rtPositionSec
         let curPlay = rtPlaying
+        let curAudioM = rtAudioMeter
+        let finished = rtSongFinishedFlag
+        if finished { rtSongFinishedFlag = false }
         lock.unlock()
 
         self.positionSec = curPos
         if self.isPlaying != curPlay { self.isPlaying = curPlay }
         self.spectrumBands = spec
+        self.waveformSamples = wave
         self.channelMeters = meters
+        self.audioMeter = curAudioM
         self.activeVoices = voices
+
+        if let s = song, !s.tempoMap.isEmpty {
+            var bpm = s.initialBpm
+            for tp in s.tempoMap {
+                if tp.timeSec <= curPos { bpm = tp.bpm } else { break }
+            }
+            if abs(bpm - currentBpm) > 0.2 { currentBpm = bpm }
+        }
+
+        if finished {
+            handleSongFinished()
+        }
+    }
+
+    private func handleSongFinished() {
+        switch playMode {
+        case .singleLoop:
+            seek(to: 0.0)
+            lock.lock(); rtPlaying = true; lock.unlock()
+            isPlaying = true
+        case .sequential:
+            if playlist.count > 1 { playNext() }
+        case .shuffle:
+            if playlist.count > 1, let pick = playlist.filter({ $0.fileName != currentFileName }).randomElement() {
+                openPlaylistEntry(pick)
+            }
+        }
     }
 
     private func setupAudioSessionAndEngine() {
@@ -264,7 +425,8 @@ final class IOSAudioEngine: ObservableObject {
 
         synth.configureSampleRate(Float(Self.sampleRate))
         synth.setReverbWet(reverbWet)
-        synth.setMasterGain(midiMasterVolume)
+        synth.setMasterGain(masterGain * midiMasterVolume)
+        configureLiveChannels()
 
         let format = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 2)!
         let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
@@ -290,18 +452,19 @@ final class IOSAudioEngine: ObservableObject {
                         self.dispatchEventLocked(ev)
                     }
                 }
-                if self.rtLoopEnabled && self.rtLoopEndSec > self.rtLoopStartSec + 0.5 && nextPos >= self.rtLoopEndSec {
-                    self.rtPositionSec = self.rtLoopStartSec
+                if self.rtAbEnabled, let a = self.rtAbStartSec, let b = self.rtAbEndSec, b > a + 0.3, nextPos >= b {
+                    self.rtPositionSec = a
                     self.synth.allNotesOffImmediate(true)
                     if let song = self.rtSong {
                         var idx = 0
-                        while idx < song.events.count && song.events[idx].timeSec < self.rtLoopStartSec { idx += 1 }
+                        while idx < song.events.count && song.events[idx].timeSec < a { idx += 1 }
                         self.eventIndex = idx
                     }
                 } else {
                     self.rtPositionSec = nextPos
                     if nextPos >= self.rtDurationSec {
                         self.rtPlaying = false
+                        self.rtSongFinishedFlag = true
                         self.synth.allNotesOffImmediate(false)
                     }
                 }
@@ -320,6 +483,7 @@ final class IOSAudioEngine: ObservableObject {
             let aGain = self.rtAudioVolume
             let aOff = self.rtAudioOffsetSec
             let aCount = self.audioSamplesL.count
+            var peakAudio: Float = 0.0
 
             for f in 0..<frames {
                 var sL = self.renderBuf[f * 2]
@@ -329,14 +493,19 @@ final class IOSAudioEngine: ObservableObject {
                     if tAudio >= 0 {
                         let idx = Int(tAudio * Self.sampleRate)
                         if idx >= 0 && idx < aCount {
-                            sL += self.audioSamplesL[idx] * aGain
-                            sR += self.audioSamplesR[idx] * aGain
+                            let aL = self.audioSamplesL[idx] * aGain
+                            let aR = self.audioSamplesR[idx] * aGain
+                            sL += aL
+                            sR += aR
+                            let pk = max(abs(aL), abs(aR))
+                            if pk > peakAudio { peakAudio = pk }
                         }
                     }
                 }
                 outL[f] = abs(sL) > 0.98 ? tanhf(sL) : sL
                 outR[f] = abs(sR) > 0.98 ? tanhf(sR) : sR
             }
+            self.rtAudioMeter = max(peakAudio, self.rtAudioMeter * 0.85)
             self.lock.unlock()
             return noErr
         }
@@ -347,78 +516,95 @@ final class IOSAudioEngine: ObservableObject {
         try? avEngine.start()
     }
 
-    func importFile(url: URL, expectedKind: String? = nil) {
-        let ext = url.pathExtension.lowercased()
-        let accessed = url.startAccessingSecurityScopedResource()
-        let dest = docsDir().appendingPathComponent(url.lastPathComponent)
-        do {
-            if url.standardizedFileURL.path != dest.standardizedFileURL.path {
-                try? FileManager.default.removeItem(at: dest)
-                try FileManager.default.copyItem(at: url, to: dest)
+    func importFiles(urls: [URL], expectedKind: String) {
+        for (i, url) in urls.enumerated() {
+            let ext = url.pathExtension.lowercased()
+            let accessed = url.startAccessingSecurityScopedResource()
+            let dest = docsDir().appendingPathComponent(url.lastPathComponent)
+            do {
+                if url.standardizedFileURL.path != dest.standardizedFileURL.path {
+                    try? FileManager.default.removeItem(at: dest)
+                    try FileManager.default.copyItem(at: url, to: dest)
+                }
+            } catch {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+                statusMessage = "文件读取失败：\(error.localizedDescription)"
+                continue
             }
-        } catch {
             if accessed { url.stopAccessingSecurityScopedResource() }
-            statusMessage = "文件读取失败：\(error.localizedDescription)"
-            return
-        }
-        if accessed { url.stopAccessingSecurityScopedResource() }
 
-        if ext == "sf2" || expectedKind == "sf2" {
-            loadSoundFontFromLocal(dest: dest)
-        } else if ext == "mid" || ext == "midi" || ext == "kar" || expectedKind == "midi" {
-            loadMidiFromLocal(dest: dest)
-        } else if ext == "lrc" || ext == "txt" || expectedKind == "lrc" {
-            loadLyricsFromLocal(dest: dest)
-        } else if ["mp3", "wav", "m4a", "aac", "flac", "aiff", "caf"].contains(ext) || expectedKind == "audio" {
-            loadAudioTrackFromLocal(dest: dest)
-        } else {
-            statusMessage = "不支持的文件格式：.\(ext)"
+            if ext == "sf2" || expectedKind == "sf2" {
+                loadSoundFontFromLocal(dest: dest)
+            } else if ext == "mid" || ext == "midi" || ext == "kar" || expectedKind == "midi" {
+                let title = dest.deletingPathExtension().lastPathComponent
+                addToPlaylist(title: title, fileName: dest.lastPathComponent)
+                if i == 0 { loadMidiFromLocal(dest: dest, autoPlay: true) }
+            } else if ext == "lrc" || ext == "txt" || expectedKind == "lrc" {
+                loadLyricsFromLocal(dest: dest)
+            } else if ["mp3", "wav", "m4a", "aac", "flac", "aiff", "caf"].contains(ext) || expectedKind == "audio" {
+                loadAudioTrackFromLocal(dest: dest, persist: true)
+            } else {
+                statusMessage = "不支持的格式：.\(ext)"
+            }
         }
     }
 
-    private func loadMidiFromLocal(dest: URL) {
+    private func loadMidiFromLocal(dest: URL, autoPlay: Bool) {
+        isLoading = true
         statusMessage = "正在解析 MIDI..."
         let title = dest.deletingPathExtension().lastPathComponent
         let fileName = dest.lastPathComponent
+        let pal = self.noteColorPalette
+
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             do {
                 let data = try Data(contentsOf: dest)
-                let parsed = try MidiParser.parse(data: data, title: title)
+                let parsed = try MidiParser.parse(data: data, title: title, palette: pal)
                 DispatchQueue.main.async {
-                    let totalDur = max(parsed.durationSec, max(0, self.audioDurationSec + self.audioOffsetSec))
+                    self.isLoading = false
+                    self.currentFileName = fileName
+                    self.defaults.set(fileName, forKey: "lm5_last_song_file")
+                    self.externalLyrics = nil
+
                     self.lock.lock()
                     self.rtPlaying = false
                     self.synth.resetChannels()
                     for t in parsed.tracks {
-                        self.synth.configureChannel(Int32(t.virtualChannel), isPercussion: t.isPercussion, bank: Int32(t.bank), program: Int32(t.program), sfId: self.activeSfId)
+                        self.synth.configureChannel(Int32(t.virtualChannel), isPercussion: t.isPercussion, bank: Int32(t.bank), program: Int32(t.program), sfId: self.defaultSfId)
                     }
+                    self.configureLiveChannels()
                     self.rtSong = parsed
                     self.rtTracks = parsed.tracks
                     self.rtPositionSec = 0.0
                     self.eventIndex = 0
-                    self.rtLoopEnabled = false
-                    self.rtLoopStartSec = 0.0
-                    self.rtLoopEndSec = parsed.durationSec
+                    self.rtAbEnabled = false
+                    self.rtAbStartSec = nil
+                    self.rtAbEndSec = nil
+                    let totalDur = max(parsed.durationSec, max(0, self.audioDurationSec + self.audioOffsetSec))
                     self.rtDurationSec = totalDur
                     self.syncMixerLocked(tracksSnapshot: parsed.tracks)
-                    self.rtPlaying = true
+                    self.rtPlaying = autoPlay
                     self.lock.unlock()
-                    if !self.avEngine.isRunning { try? self.avEngine.start() }
+
+                    if autoPlay && !self.avEngine.isRunning { try? self.avEngine.start() }
 
                     self.song = parsed
                     self.tracks = parsed.tracks
+                    self.currentBpm = parsed.initialBpm
                     self.positionSec = 0.0
-                    self.loopEnabled = false
-                    self.loopStartSec = 0.0
-                    self.loopEndSec = parsed.durationSec
+                    self.abLoopEnabled = false
+                    self.abLoopStartSec = nil
+                    self.abLoopEndSec = nil
                     self.durationSec = totalDur
-                    self.isPlaying = true
+                    self.isPlaying = autoPlay
                     self.addToPlaylist(title: title, fileName: fileName)
-                    self.statusMessage = "已加载：\(title)（\(parsed.tracks.count) 轨）"
+                    self.restoreSongAudioRecord(for: fileName)
+                    self.statusMessage = ""
                 }
             } catch {
                 DispatchQueue.main.async {
+                    self.isLoading = false
                     self.statusMessage = "MIDI 解析失败：\(error.localizedDescription)"
                 }
             }
@@ -428,54 +614,166 @@ final class IOSAudioEngine: ObservableObject {
     func openPlaylistEntry(_ entry: PlaylistEntry) {
         let url = docsDir().appendingPathComponent(entry.fileName)
         if FileManager.default.fileExists(atPath: url.path) {
-            loadMidiFromLocal(dest: url)
+            loadMidiFromLocal(dest: url, autoPlay: true)
         } else {
             statusMessage = "文件不存在：\(entry.fileName)"
         }
     }
 
+    func playPrev() {
+        guard !playlist.isEmpty else { return }
+        let idx = playlist.firstIndex(where: { $0.fileName == currentFileName }) ?? 0
+        let prev = (idx - 1 + playlist.count) % playlist.count
+        openPlaylistEntry(playlist[prev])
+    }
+
+    func playNext() {
+        guard !playlist.isEmpty else { return }
+        if playMode == .shuffle && playlist.count > 1 {
+            if let pick = playlist.filter({ $0.fileName != currentFileName }).randomElement() {
+                openPlaylistEntry(pick)
+                return
+            }
+        }
+        let idx = playlist.firstIndex(where: { $0.fileName == currentFileName }) ?? -1
+        let next = (idx + 1) % playlist.count
+        openPlaylistEntry(playlist[next])
+    }
+
+    func cyclePlayMode() {
+        let all = PlayMode.allCases
+        let idx = all.firstIndex(of: playMode) ?? 0
+        playMode = all[(idx + 1) % all.count]
+    }
+
+    // MARK: - Multi-SF2 Merging & Management
     private func loadSoundFontFromLocal(dest: URL) {
         let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
         let sizeBytes = (attrs?[.size] as? NSNumber)?.doubleValue ?? 0
-        let sfId = synth.loadSoundFont(atPath: dest.path)
+        let sfId = synth.loadSoundFontPath(dest.path)
         if sfId > 0 {
-            synth.setDefaultSoundFont(sfId)
-            activeSfId = sfId
-            let name = synth.soundFontName(forId: sfId)
-            sf2Name = name.isEmpty ? dest.deletingPathExtension().lastPathComponent : name
-            soundFonts.removeAll { $0.path == dest.path }
-            soundFonts.append(SoundFontEntry(id: sfId, name: sf2Name, path: dest.path, sizeMB: sizeBytes / (1024 * 1024)))
-            saveSoundFontsList()
-            statusMessage = "已加载 SF2：\(sf2Name)"
+            let rawName = synth.soundFontName(sfId)
+            let finalName = rawName.isEmpty ? dest.deletingPathExtension().lastPathComponent : rawName
+            let presets = parsePresets(sfId: sfId)
+            soundFonts.removeAll { $0.fileName == dest.lastPathComponent }
+            let entry = SoundFontEntry(id: sfId, fileName: dest.lastPathComponent, name: finalName, path: dest.path, sizeMB: sizeBytes / (1024 * 1024), presets: presets)
+            soundFonts.append(entry)
+            if defaultSfId < 0 || soundFonts.count == 1 {
+                setDefaultSoundFont(entry)
+            } else {
+                saveSoundFontsList()
+                statusMessage = "已并行加载 SF2：\(finalName)（可到调音台为分轨拼合）"
+            }
         } else {
             statusMessage = "SF2 加载失败：\(synth.lastError())"
         }
     }
 
-    func selectSoundFont(_ entry: SoundFontEntry) {
+    func setDefaultSoundFont(_ entry: SoundFontEntry) {
         synth.setDefaultSoundFont(entry.id)
-        activeSfId = entry.id
+        defaultSfId = entry.id
         sf2Name = entry.name
+        configureLiveChannels()
         saveSoundFontsList()
-        statusMessage = "已切换音色库：\(entry.name)"
     }
 
-    func removeSoundFont(_ entry: SoundFontEntry) {
+    func useBuiltInSynth() {
+        synth.setDefaultSoundFont(-1)
+        defaultSfId = -1
+        sf2Name = "内置合成器 (未加载SF2)"
+        configureLiveChannels()
+        saveSoundFontsList()
+    }
+
+    func unloadSoundFont(_ entry: SoundFontEntry) {
         synth.unloadSoundFont(entry.id)
         soundFonts.removeAll { $0.id == entry.id }
-        if activeSfId == entry.id {
-            if let first = soundFonts.first {
-                selectSoundFont(first)
-            } else {
-                activeSfId = -1
-                sf2Name = "内置合成器 (未加载SF2)"
-            }
+        for i in tracks.indices where tracks[i].sfId == entry.id {
+            tracks[i].sfId = -1
+            tracks[i].sfName = "默认音色库"
         }
-        saveSoundFontsList()
+        if defaultSfId == entry.id {
+            if let first = soundFonts.first {
+                setDefaultSoundFont(first)
+            } else {
+                useBuiltInSynth()
+            }
+        } else {
+            saveSoundFontsList()
+        }
     }
 
-    private func loadAudioTrackFromLocal(dest: URL) {
+    func assignTrackInstrument(trackIndex: Int, sfId: Int32, sfName: String, bank: Int, program: Int, instrumentName: String) {
+        guard tracks.indices.contains(trackIndex) else { return }
+        tracks[trackIndex].sfId = sfId
+        tracks[trackIndex].sfName = sfName
+        tracks[trackIndex].bank = bank
+        tracks[trackIndex].program = program
+        tracks[trackIndex].instrumentName = instrumentName
+        tracks[trackIndex].programOverridden = true
+        let t = tracks[trackIndex]
+        lock.lock()
+        rtTracks = tracks
+        synth.assignChannel(Int32(t.virtualChannel), sfId: sfId, bank: Int32(bank), program: Int32(program))
+        lock.unlock()
+    }
+
+    // MARK: - Backing Audio Track (Per-Song Persisted)
+    private func audioPrefKey(for midiFile: String) -> String {
+        "lm5_song_audio_\(midiFile)"
+    }
+
+    private func saveCurrentSongAudioRecord() {
+        if isRestoring { return }
+        guard let fn = currentFileName else { return }
+        let key = audioPrefKey(for: fn)
+        if let aFn = audioTrackFileName, let aName = audioTrackName {
+            let rec = SavedAudioTrackRecord(fileName: aFn, displayName: aName, volume: audioVolume, offsetSec: audioOffsetSec, muted: audioMuted, solo: audioSolo)
+            if let data = try? JSONEncoder().encode(rec) { defaults.set(data, forKey: key) }
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    private func restoreSongAudioRecord(for midiFile: String) {
+        clearAudioTrack(persist: false)
+        guard let data = defaults.data(forKey: audioPrefKey(for: midiFile)),
+              let rec = try? JSONDecoder().decode(SavedAudioTrackRecord.self, from: data) else { return }
+        let url = docsDir().appendingPathComponent(rec.fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        isRestoring = true
+        audioVolume = rec.volume
+        audioOffsetSec = rec.offsetSec
+        audioMuted = rec.muted
+        audioSolo = rec.solo
+        isRestoring = false
+        lock.lock()
+        rtAudioVolume = rec.volume
+        rtAudioOffsetSec = rec.offsetSec
+        rtAudioMuted = rec.muted
+        rtAudioSolo = rec.solo
+        lock.unlock()
+        loadAudioTrackFromLocal(dest: url, persist: false)
+    }
+
+    func clearAudioTrack(persist: Bool = true) {
+        lock.lock()
+        audioSamplesL = []
+        audioSamplesR = []
+        audioDurationSec = 0.0
+        rtAudioMeter = 0.0
+        lock.unlock()
+        audioTrackName = nil
+        audioTrackFileName = nil
+        audioMeter = 0.0
+        recalcDuration()
+        if persist { saveCurrentSongAudioRecord() }
+    }
+
+    private func loadAudioTrackFromLocal(dest: URL, persist: Bool) {
         statusMessage = "正在解码音频..."
+        let fileName = dest.lastPathComponent
+        let dispName = dest.deletingPathExtension().lastPathComponent
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             do {
@@ -503,25 +801,26 @@ final class IOSAudioEngine: ObservableObject {
                 let aDur = Double(n) / Self.sampleRate
 
                 DispatchQueue.main.async {
-                    let newDur = max(self.song?.durationSec ?? 0.0, max(0.0, aDur + self.audioOffsetSec))
                     self.lock.lock()
                     self.audioSamplesL = left
                     self.audioSamplesR = right
                     self.audioDurationSec = aDur
-                    self.rtDurationSec = newDur
                     if self.rtSong == nil {
                         self.rtPositionSec = 0.0
                         self.rtPlaying = true
                     }
                     self.lock.unlock()
 
-                    self.audioTrackName = dest.deletingPathExtension().lastPathComponent
-                    self.durationSec = newDur
+                    self.audioTrackName = dispName
+                    self.audioTrackFileName = fileName
+                    self.recalcDuration()
                     if self.song == nil {
                         self.positionSec = 0.0
                         self.isPlaying = true
+                        if !self.avEngine.isRunning { try? self.avEngine.start() }
                     }
-                    self.statusMessage = "已导入音频：\(dest.lastPathComponent)"
+                    if persist { self.saveCurrentSongAudioRecord() }
+                    self.statusMessage = ""
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -531,17 +830,23 @@ final class IOSAudioEngine: ObservableObject {
         }
     }
 
+    private func recalcDuration() {
+        let newDur = max(1.0, max(song?.durationSec ?? 0.0, max(0.0, audioDurationSec + audioOffsetSec)))
+        lock.lock(); rtDurationSec = newDur; lock.unlock()
+        durationSec = newDur
+    }
+
     private func loadLyricsFromLocal(dest: URL) {
-        if let str = try? String(contentsOf: dest, encoding: .utf8) {
-            lyrics = LrcParser.parse(str)
+        if let data = try? Data(contentsOf: dest) {
+            let txt = LrcParser.decodeSmart(data)
+            externalLyrics = LrcParser.parse(txt)
             showLyrics = true
-            statusMessage = "已加载歌词：\(lyrics.count) 行"
-        } else {
-            statusMessage = "歌词读取失败（请使用 UTF-8 编码）"
         }
     }
 
+    // MARK: - Playback Transport
     func togglePlayPause() {
+        guard song != nil || audioTrackName != nil else { return }
         lock.lock()
         rtPlaying.toggle()
         let nowPlaying = rtPlaying
@@ -565,24 +870,22 @@ final class IOSAudioEngine: ObservableObject {
         positionSec = clamped
     }
 
-    func setTrackProgram(trackIndex: Int, program: Int) {
-        guard tracks.indices.contains(trackIndex) else { return }
-        tracks[trackIndex].program = program
-        let t = tracks[trackIndex]
-        lock.lock()
-        rtTracks = tracks
-        synth.sendProgramChangeCh(Int32(t.virtualChannel), bank: Int32(t.bank), program: Int32(program))
-        lock.unlock()
-    }
-
-    func updateReverb(_ wet: Float) {
-        reverbWet = wet
-        synth.setReverbWet(wet)
+    func resetAllMixerTracks() {
+        midiMasterVolume = 1.0
+        midiMasterMuted = false
+        midiMasterSolo = false
+        for i in tracks.indices {
+            tracks[i].volume = 1.0
+            tracks[i].muted = false
+            tracks[i].solo = false
+            tracks[i].visible = true
+        }
+        syncMixer()
     }
 
     func syncMixer() {
         let snapshot = tracks
-        let mVol = midiMasterVolume
+        let mVol = masterGain * midiMasterVolume
         let mMute = midiMasterMuted
         let mSolo = midiMasterSolo
         let aSolo = audioSolo
@@ -601,7 +904,7 @@ final class IOSAudioEngine: ObservableObject {
         masterSolo: Bool? = nil,
         audioSoloFlag: Bool? = nil
     ) {
-        let mVol = masterVol ?? midiMasterVolume
+        let mVol = masterVol ?? (masterGain * midiMasterVolume)
         let mMute = masterMuted ?? midiMasterMuted
         let mSolo = masterSolo ?? rtMidiMasterSolo
         let aSolo = audioSoloFlag ?? rtAudioSolo
@@ -620,26 +923,63 @@ final class IOSAudioEngine: ObservableObject {
         let key = ev.isPercussion ? ev.data1 : max(0, min(127, ev.data1 + rtTranspose))
         switch ev.type {
         case .noteOn:
-            synth.triggerNote(onCh: Int32(ev.virtualChannel), key: Int32(key), velocity: Int32(ev.data2))
+            synth.noteStartCh(Int32(ev.virtualChannel), key: Int32(key), velocity: Int32(ev.data2))
         case .noteOff:
-            synth.triggerNoteOffCh(Int32(ev.virtualChannel), key: Int32(key))
+            synth.noteStopCh(Int32(ev.virtualChannel), key: Int32(key))
         case .controlChange:
             synth.sendControlChangeCh(Int32(ev.virtualChannel), cc: Int32(ev.data1), value: Int32(ev.data2))
         case .programChange:
+            if rtTracks.indices.contains(ev.trackIndex), rtTracks[ev.trackIndex].programOverridden {
+                return
+            }
             synth.sendProgramChangeCh(Int32(ev.virtualChannel), bank: ev.isPercussion ? 128 : 0, program: Int32(ev.data1))
         case .pitchBend:
             synth.sendPitchBendCh(Int32(ev.virtualChannel), value14: Int32(ev.data1))
         }
     }
 
-    func manualNoteOn(pitch: Int) { synth.triggerNote(onCh: 0, key: Int32(pitch), velocity: 108) }
-    func manualNoteOff(pitch: Int) { synth.triggerNoteOffCh(0, key: Int32(pitch)) }
+    // MARK: - Live Interactive Playing (Piano / Guitar / Bass / 3D Drums)
+    func manualNoteOn(pitch: Int, velocity: Int = 108) {
+        if !avEngine.isRunning { try? avEngine.start() }
+        let p = max(0, min(127, pitch))
+        manualPressedKeys.insert(p)
+        synth.noteStartCh(Self.livePianoCh, key: Int32(p), velocity: Int32(velocity))
+    }
 
+    func manualNoteOff(pitch: Int) {
+        let p = max(0, min(127, pitch))
+        manualPressedKeys.remove(p)
+        synth.noteStopCh(Self.livePianoCh, key: Int32(p))
+    }
+
+    func manualDrumHit(pitch: Int, velocity: Int = 115) {
+        if !avEngine.isRunning { try? avEngine.start() }
+        let p = max(0, min(127, pitch))
+        synth.noteStartCh(Self.liveDrumCh, key: Int32(p), velocity: Int32(velocity))
+    }
+
+    func manualPluckNote(pitch: Int, isBass: Bool) {
+        if !avEngine.isRunning { try? avEngine.start() }
+        let p = max(0, min(127, pitch))
+        synth.sendProgramChangeCh(Self.livePianoCh, bank: 0, program: isBass ? 33 : 25)
+        synth.noteStartCh(Self.livePianoCh, key: Int32(p), velocity: 108)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            self?.synth.noteStopCh(Self.livePianoCh, key: Int32(p))
+        }
+    }
+
+    // MARK: - Playlist & Favorites Persistence
     private func addToPlaylist(title: String, fileName: String) {
         if !playlist.contains(where: { $0.fileName == fileName }) {
             playlist.insert(PlaylistEntry(id: UUID(), title: title, fileName: fileName, isFavorite: false), at: 0)
             savePlaylist()
         }
+    }
+
+    func toggleCurrentFavorite() {
+        guard let fn = currentFileName, let idx = playlist.firstIndex(where: { $0.fileName == fn }) else { return }
+        playlist[idx].isFavorite.toggle()
+        savePlaylist()
     }
 
     func toggleFavorite(_ entry: PlaylistEntry) {
@@ -649,14 +989,19 @@ final class IOSAudioEngine: ObservableObject {
         }
     }
 
+    func removePlaylistEntry(_ entry: PlaylistEntry) {
+        playlist.removeAll { $0.id == entry.id }
+        savePlaylist()
+    }
+
     private func savePlaylist() {
         if let data = try? JSONEncoder().encode(playlist) {
-            defaults.set(data, forKey: "LuminaMIDI_Playlist_v2")
+            defaults.set(data, forKey: "lm5_playlist")
         }
     }
 
     private func loadSavedPlaylist() {
-        if let data = defaults.data(forKey: "LuminaMIDI_Playlist_v2"),
+        if let data = defaults.data(forKey: "lm5_playlist"),
            let items = try? JSONDecoder().decode([PlaylistEntry].self, from: data) {
             playlist = items
         }

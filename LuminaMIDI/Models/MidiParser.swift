@@ -1,96 +1,8 @@
 import Foundation
 import SwiftUI
 
-enum MidiEventType {
-    case noteOn, noteOff, controlChange, programChange, pitchBend
-}
-
-struct MidiEvent {
-    let timeSec: Double
-    let trackIndex: Int
-    let virtualChannel: Int
-    let isPercussion: Bool
-    let type: MidiEventType
-    let data1: Int
-    let data2: Int
-}
-
-struct MidiNote: Identifiable {
-    let id = UUID()
-    let startSec: Double
-    let endSec: Double
-    let pitch: Int
-    let velocity: Int
-    let trackIndex: Int
-    let isPercussion: Bool
-}
-
-struct MidiTrackInfo: Identifiable {
-    let id: Int
-    let virtualChannel: Int
-    let name: String
-    let isPercussion: Bool
-    var program: Int
-    var bank: Int
-    let noteCount: Int
-    var volume: Float = 1.0
-    var muted: Bool = false
-    var solo: Bool = false
-    var visible: Bool = true
-    var color: Color
-}
-
-struct MidiSong {
-    let title: String
-    let durationSec: Double
-    let initialBpm: Double
-    let tracks: [MidiTrackInfo]
-    let events: [MidiEvent]
-    let notes: [MidiNote]
-}
-
-struct SoundFontEntry: Identifiable {
-    let id: Int32
-    let name: String
-    let path: String
-    let sizeMB: Double
-}
-
-struct PlaylistEntry: Identifiable, Codable, Equatable {
-    let id: UUID
-    let title: String
-    let fileName: String
-    var isFavorite: Bool
-}
-
-enum NoteBarStyle: String, CaseIterable, Identifiable {
-    case kimiMeteor = "星陨流星 (你的名字)"
-    case classic = "经典圆角"
-    case neon = "霓虹辉光"
-    case glass = "磨砂玻璃"
-    case minimal = "极简线条"
-    var id: String { rawValue }
-}
-
-enum AppThemeMode: String, CaseIterable, Identifiable {
-    case dark = "深邃夜空"
-    case light = "纯净白昼"
-    var id: String { rawValue }
-}
-
 enum MidiParser {
-    static let trackPalette: [Color] = [
-        Color(red: 0.45, green: 0.78, blue: 0.98),
-        Color(red: 0.98, green: 0.56, blue: 0.72),
-        Color(red: 0.62, green: 0.88, blue: 0.68),
-        Color(red: 0.99, green: 0.78, blue: 0.45),
-        Color(red: 0.75, green: 0.62, blue: 0.98),
-        Color(red: 0.96, green: 0.52, blue: 0.46),
-        Color(red: 0.42, green: 0.86, blue: 0.85),
-        Color(red: 0.92, green: 0.84, blue: 0.52)
-    ]
-
-    static func parse(data: Data, title: String) throws -> MidiSong {
+    static func parse(data: Data, title: String, palette: NoteColorPalette = .morandi) throws -> MidiSong {
         let bytes = [UInt8](data)
         guard bytes.count >= 14,
               bytes[0] == 0x4D, bytes[1] == 0x54, bytes[2] == 0x68, bytes[3] == 0x64 else {
@@ -125,10 +37,14 @@ enum MidiParser {
 
         struct RawEv { let tick: Int64; let status: Int; let d1: Int; let d2: Int }
         var rawTempos: [(Int64, Int)] = []
+        var rawLyrics: [(Int64, String)] = []
         var rawTracks: [(String, [RawEv])] = []
+        var timeSigNum = 4
+        var timeSigDen = 4
+        var keyFifths = 0
+        var keyMinor = false
 
         for _ in 0..<numTracks {
-            // Skip any non-MTrk padding bytes safely
             while pos + 8 <= bytes.count &&
                   !(bytes[pos] == 0x4D && bytes[pos + 1] == 0x54 && bytes[pos + 2] == 0x72 && bytes[pos + 3] == 0x6B) {
                 pos += 1
@@ -159,10 +75,21 @@ enum MidiParser {
                     let safeLen = Int(min(max(0, len), Int64(max(0, end - pos))))
                     let mEnd = pos + safeLen
                     if meta == 0x03 && mEnd > pos && trkName.isEmpty {
-                        trkName = String(bytes: bytes[pos..<mEnd], encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let sub = Data(bytes[pos..<mEnd])
+                        trkName = LrcParser.decodeSmart(sub).trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else if meta == 0x05 && mEnd > pos {
+                        let sub = Data(bytes[pos..<mEnd])
+                        let txt = LrcParser.decodeSmart(sub).replacingOccurrences(of: "\0", with: "")
+                        if !txt.isEmpty { rawLyrics.append((tick, txt)) }
                     } else if meta == 0x51 && mEnd - pos >= 3 {
                         let us = (Int(bytes[pos]) << 16) | (Int(bytes[pos + 1]) << 8) | Int(bytes[pos + 2])
                         if us > 0 { rawTempos.append((tick, us)) }
+                    } else if meta == 0x58 && mEnd - pos >= 2 {
+                        timeSigNum = max(1, Int(bytes[pos]))
+                        timeSigDen = 1 << min(5, Int(bytes[pos + 1]))
+                    } else if meta == 0x59 && mEnd - pos >= 2 {
+                        keyFifths = Int(Int8(bitPattern: bytes[pos]))
+                        keyMinor = (bytes[pos + 1] != 0)
                     }
                     pos = mEnd
                     running = 0
@@ -197,26 +124,28 @@ enum MidiParser {
             rawTracks.append((trkName, evs))
         }
 
-        // Build tempoMap safely — NEVER allow tempoMap to remain empty when tick 0 has a Set-Tempo event!
+        // Crash-proof Tempo Map (handles tick=0 tempo cleanly!)
         rawTempos.sort { $0.0 < $1.0 }
-        var tempoMap: [(tick: Int64, sec: Double, us: Int)] = []
+        var tempoMap: [TempoPoint] = []
         if rawTempos.isEmpty || rawTempos[0].0 > 0 {
-            tempoMap.append((0, 0.0, 500_000))
+            tempoMap.append(TempoPoint(tick: 0, timeSec: 0.0, bpm: 120.0, microsPerQuarter: 500_000))
         }
         for (tTick, us) in rawTempos {
+            let safeUs = max(10_000, us)
+            let bpm = 60_000_000.0 / Double(safeUs)
             if let last = tempoMap.last {
-                let sec = last.sec + Double(max(0, tTick - last.tick)) * Double(last.us) / (Double(ppqn) * 1_000_000.0)
+                let sec = last.timeSec + Double(max(0, tTick - last.tick)) * Double(last.microsPerQuarter) / (Double(ppqn) * 1_000_000.0)
                 if tTick == last.tick {
-                    tempoMap[tempoMap.count - 1] = (tTick, sec, us)
+                    tempoMap[tempoMap.count - 1] = TempoPoint(tick: tTick, timeSec: sec, bpm: bpm, microsPerQuarter: safeUs)
                 } else {
-                    tempoMap.append((tTick, sec, us))
+                    tempoMap.append(TempoPoint(tick: tTick, timeSec: sec, bpm: bpm, microsPerQuarter: safeUs))
                 }
             } else {
-                tempoMap.append((tTick, 0.0, us))
+                tempoMap.append(TempoPoint(tick: tTick, timeSec: 0.0, bpm: bpm, microsPerQuarter: safeUs))
             }
         }
         if tempoMap.isEmpty {
-            tempoMap.append((0, 0.0, 500_000))
+            tempoMap.append(TempoPoint(tick: 0, timeSec: 0.0, bpm: 120.0, microsPerQuarter: 500_000))
         }
 
         func tickToSec(_ tick: Int64) -> Double {
@@ -227,13 +156,41 @@ enum MidiParser {
                 if tempoMap[mid].tick <= tick { lo = mid } else { hi = mid - 1 }
             }
             let tp = tempoMap[lo]
-            return max(0.0, tp.sec + Double(tick - tp.tick) * Double(tp.us) / (Double(ppqn) * 1_000_000.0))
+            return max(0.0, tp.timeSec + Double(tick - tp.tick) * Double(tp.microsPerQuarter) / (Double(ppqn) * 1_000_000.0))
+        }
+
+        // Build embedded lyrics grouped into lines
+        var embeddedLyrics: [LrcLine] = []
+        if !rawLyrics.isEmpty {
+            rawLyrics.sort { $0.0 < $1.0 }
+            var curLine = ""
+            var curStart = tickToSec(rawLyrics[0].0)
+            var lastSec = curStart
+            for (tk, txt) in rawLyrics {
+                let s = tickToSec(tk)
+                let clean = txt.replacingOccurrences(of: "\r", with: "\n")
+                let startsBreak = clean.hasPrefix("\n") || clean.hasPrefix("/") || clean.hasPrefix("\\")
+                if (startsBreak || s - lastSec > 3.5) && !curLine.trimmingCharacters(in: .whitespaces).isEmpty {
+                    embeddedLyrics.append(LrcLine(timeSec: curStart, text: curLine.trimmingCharacters(in: .whitespaces)))
+                    curLine = ""
+                    curStart = s
+                }
+                let stripped = clean.trimmingCharacters(in: CharacterSet(charactersIn: "\n/\\"))
+                if curLine.isEmpty { curStart = s }
+                curLine += stripped
+                lastSec = s
+            }
+            if !curLine.trimmingCharacters(in: .whitespaces).isEmpty {
+                embeddedLyrics.append(LrcLine(timeSec: curStart, text: curLine.trimmingCharacters(in: .whitespaces)))
+            }
         }
 
         var tracks: [MidiTrackInfo] = []
         var allEvents: [MidiEvent] = []
         var allNotes: [MidiNote] = []
         var maxSec = 1.0
+        var minP = 127
+        var maxP = 0
 
         for (name, evs) in rawTracks {
             let noteCount = evs.filter { ($0.status & 0xF0) == 0x90 && $0.d2 > 0 }.count
@@ -242,7 +199,8 @@ enum MidiParser {
             let vCh = tIdx % 32
             let isPerc = evs.contains { ($0.status & 0xF0) == 0x90 && ($0.status & 0x0F) == 9 }
             let firstProg = evs.first { ($0.status & 0xF0) == 0xC0 }?.d1 ?? 0
-            let disp = name.isEmpty ? (isPerc ? "Drums" : GmInstruments.name(for: firstProg, isPercussion: isPerc)) : name
+            let instLabel = GmInstruments.name(for: firstProg, isPercussion: isPerc)
+            let disp = name.isEmpty ? (isPerc ? "Drums" : instLabel) : name
             tracks.append(MidiTrackInfo(
                 id: tIdx,
                 virtualChannel: vCh,
@@ -251,7 +209,11 @@ enum MidiParser {
                 program: firstProg,
                 bank: isPerc ? 128 : 0,
                 noteCount: noteCount,
-                color: trackPalette[tIdx % trackPalette.count]
+                sfId: -1,
+                sfName: "默认音色库",
+                instrumentName: instLabel,
+                programOverridden: false,
+                color: GmInstruments.colorForTrack(tIdx, palette: palette)
             ))
 
             var active: [Int: (Double, Int, Int, Bool)] = [:]
@@ -264,6 +226,10 @@ enum MidiParser {
                 switch ev.status & 0xF0 {
                 case 0x90:
                     if ev.d2 > 0 {
+                        if !evPerc {
+                            minP = min(minP, ev.d1)
+                            maxP = max(maxP, ev.d1)
+                        }
                         if let prev = active.removeValue(forKey: key) {
                             allNotes.append(MidiNote(startSec: prev.0, endSec: max(prev.0 + 0.03, sec), pitch: prev.2, velocity: prev.1, trackIndex: tIdx, isPercussion: prev.3))
                             allEvents.append(MidiEvent(timeSec: sec, trackIndex: tIdx, virtualChannel: vCh, isPercussion: evPerc, type: .noteOff, data1: ev.d1, data2: 0))
@@ -291,15 +257,35 @@ enum MidiParser {
                 default: break
                 }
             }
-            // Flush any dangling unclosed notes safely
             for (_, prev) in active {
                 allNotes.append(MidiNote(startSec: prev.0, endSec: max(prev.0 + 0.1, maxSec), pitch: prev.2, velocity: prev.1, trackIndex: tIdx, isPercussion: prev.3))
             }
         }
 
+        if minP > maxP { minP = 36; maxP = 84 }
         allEvents.sort { $0.timeSec < $1.timeSec }
         allNotes.sort { $0.startSec < $1.startSec }
-        let bpm = 60_000_000.0 / Double(max(1, tempoMap.first?.us ?? 500_000))
-        return MidiSong(title: title, durationSec: max(1.0, maxSec + 1.0), initialBpm: bpm, tracks: tracks, events: allEvents, notes: allNotes)
+
+        let majNames = ["Cb","Gb","Db","Ab","Eb","Bb","F","C","G","D","A","E","B","F#","C#"]
+        let minNames = ["Ab","Eb","Bb","F","C","G","D","A","E","B","F#","C#","G#","D#","A#"]
+        let kIdx = max(0, min(14, keyFifths + 7))
+        let kDisp = keyMinor ? "\(minNames[kIdx]) 小调" : "\(majNames[kIdx]) 大调"
+
+        return MidiSong(
+            title: title,
+            ppqn: ppqn,
+            durationSec: max(1.0, maxSec + 1.0),
+            initialBpm: tempoMap.first?.bpm ?? 120.0,
+            timeSigNum: timeSigNum,
+            timeSigDen: timeSigDen,
+            keySignature: KeySignatureInfo(fifths: keyFifths, isMinor: keyMinor, displayName: kDisp),
+            tracks: tracks,
+            events: allEvents,
+            notes: allNotes,
+            tempoMap: tempoMap,
+            minPitch: max(21, minP),
+            maxPitch: min(108, maxP),
+            embeddedLyrics: embeddedLyrics
+        )
     }
 }

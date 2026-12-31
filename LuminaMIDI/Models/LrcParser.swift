@@ -1,12 +1,14 @@
 import Foundation
 
-struct LrcLine: Identifiable {
-    let id = UUID()
-    let timeSec: Double
-    let text: String
-}
-
 enum LrcParser {
+    static func decodeSmart(_ data: Data) -> String {
+        if let utf8 = String(data: data, encoding: .utf8) { return utf8 }
+        let gbEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+        if let gb = String(data: data, encoding: String.Encoding(rawValue: gbEnc)) { return gb }
+        if let sjis = String(data: data, encoding: .shiftJIS) { return sjis }
+        return String(data: data, encoding: .isoLatin1) ?? ""
+    }
+
     static func parse(_ content: String) -> [LrcLine] {
         var result: [LrcLine] = []
         let lines = content.components(separatedBy: .newlines)

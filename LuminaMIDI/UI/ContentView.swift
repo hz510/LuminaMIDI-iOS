@@ -6,7 +6,7 @@ enum ActiveFilePicker {
 }
 
 enum ActiveSheet: Identifiable {
-    case mixer, soundFont, playlist, settings
+    case mixer, soundFont, playlist, bgEditor
     var id: Int { hashValue }
 }
 
@@ -17,67 +17,160 @@ struct ContentView: View {
     @State private var showFileImporter = false
     @State private var filePickerKind: ActiveFilePicker = .midi
     @State private var activeSheet: ActiveSheet? = nil
-    @State private var showControls = true
+
+    @State private var showVisualCard = false
+    @State private var showSpeedCard = false
+    @State private var showAbCard = false
+    @State private var showTransposeCard = false
+    @State private var showJumpModal = false
 
     var body: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
             let isWide = (hSizeClass == .regular) || isLandscape
+            let dockReserve: CGFloat = isLandscape ? 94 : 106
+            let sidePad: CGFloat = isWide ? 14 : 10
 
-            VStack(spacing: 0) {
-                // 1. Top Control Bar (never overlaps notes)
-                if showControls {
-                    topBar(isWide: isWide)
-                        .padding(.horizontal, isWide ? 14 : 8)
-                        .padding(.vertical, isLandscape ? 4 : 6)
-                        .background(engine.themeMode == .dark ? Color(red: 0.05, green: 0.06, blue: 0.11) : Color(white: 0.94))
+            ZStack {
+                // Layer 1: Full-Bleed Obsidian + Background + 2D/3D Piano Roll + Realistic Keyboard (sits cleanly above dockReserve!)
+                PianoRollCanvasView(bottomInset: dockReserve)
+
+                // Layer 2: Non-Interactive Real-Time Spectrum Visualizer Overlay (floats behind stage panel, above keyboard)
+                if engine.showVisualizer {
+                    SpectrumVisualizerView()
+                        .frame(height: isLandscape ? 130 : 180)
+                        .padding(.horizontal, sidePad)
+                        .padding(.bottom, dockReserve + (isLandscape ? 88 : 112))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .allowsHitTesting(false)
                 }
 
-                // 2. Main Piano Roll & Visual Overlays Stage (Piano keyboard sits cleanly above bottom bar!)
-                ZStack {
-                    PianoRollCanvasView()
-                        .onTapGesture(count: 2) {
-                            withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
+                // Layer 3: Empty Stage Prompt when no MIDI/Audio loaded
+                if engine.song == nil && engine.audioTrackName == nil {
+                    EmptyStageOverlay(
+                        onPickMidi: { openPicker(.midi) },
+                        onOpenSf2: { activeSheet = .soundFont }
+                    )
+                    .padding(.bottom, dockReserve * 0.5)
+                }
+
+                // Layer 4: Floating Top Header + Collapsible 4-Tab Stage Panel + Visual Settings Popover
+                VStack(spacing: 8) {
+                    TopGlassHeader(
+                        visualOpen: showVisualCard,
+                        onOpenPlaylist: { activeSheet = .playlist },
+                        onOpenSf2: { activeSheet = .soundFont },
+                        onToggleStage: {
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                engine.stagePanelTab = (engine.stagePanelTab == .none) ? .drums : .none
+                            }
+                        },
+                        onToggleVisual: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showVisualCard.toggle()
+                                if showVisualCard {
+                                    showSpeedCard = false; showAbCard = false; showTransposeCard = false
+                                }
+                            }
+                        }
+                    )
+                    .padding(.horizontal, sidePad)
+
+                    ZStack(alignment: .topTrailing) {
+                        if engine.stagePanelTab != .none {
+                            StagePanelContainer()
+                                .padding(.horizontal, sidePad)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                         }
 
-                    VStack(spacing: 6) {
-                        if engine.showStaff {
-                            StaffNotationView()
-                                .padding(.horizontal, isWide ? 20 : 8)
-                                .padding(.top, 6)
-                        }
-                        if engine.showVirtualInstruments {
-                            VirtualInstrumentsView()
-                                .padding(.horizontal, isWide ? 20 : 8)
-                        }
-                        Spacer()
-                        LyricsOverlayView()
-                        if engine.showSpectrum {
-                            SpectrumVisualizerView()
-                                .padding(.horizontal, isWide ? 24 : 10)
-                                .padding(.bottom, engine.showKeyboard ? (isLandscape ? 92 : 112) : 8)
+                        if showVisualCard {
+                            VisualSettingsCard(
+                                onPickLrc: {
+                                    showVisualCard = false
+                                    openPicker(.lrc)
+                                },
+                                onOpenBgEditor: {
+                                    showVisualCard = false
+                                    activeSheet = .bgEditor
+                                }
+                            )
+                            .padding(.trailing, sidePad)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
                         }
                     }
-                    .allowsHitTesting(false)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // 3. Docked Bottom Transport Bar (NEVER covers the 88-key piano keyboard!)
-                if showControls {
-                    bottomTransportBar(isWide: isWide)
-                        .padding(.horizontal, isWide ? 16 : 10)
-                        .padding(.vertical, isLandscape ? 4 : 6)
-                        .background(engine.themeMode == .dark ? Color(red: 0.05, green: 0.06, blue: 0.11) : Color(white: 0.94))
+                    Spacer()
+                }
+                .padding(.top, 6)
+
+                // Layer 5: Floating Lyrics + Dock Popovers + Bottom Glass Transport Dock
+                VStack(spacing: 8) {
+                    Spacer()
+
+                    LyricsOverlayView()
+                        .padding(.horizontal, sidePad)
+
+                    if showSpeedCard {
+                        SpeedControlGlassCard()
+                            .frame(maxWidth: isWide ? 420 : .infinity)
+                            .padding(.horizontal, sidePad)
+                    }
+                    if showAbCard {
+                        AbLoopGlassCard(onOpenJump: { showAbCard = false; showJumpModal = true })
+                            .frame(maxWidth: isWide ? 460 : .infinity)
+                            .padding(.horizontal, sidePad)
+                    }
+                    if showTransposeCard {
+                        TransposeControlGlassCard()
+                            .frame(maxWidth: isWide ? 420 : .infinity)
+                            .padding(.horizontal, sidePad)
+                    }
+
+                    BottomGlassTransportDock(
+                        speedOpen: showSpeedCard,
+                        abOpen: showAbCard,
+                        transposeOpen: showTransposeCard,
+                        onTapTime: { showJumpModal = true },
+                        onToggleSpeed: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                showSpeedCard.toggle()
+                                if showSpeedCard { showAbCard = false; showTransposeCard = false; showVisualCard = false }
+                            }
+                        },
+                        onToggleAb: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                showAbCard.toggle()
+                                if showAbCard { showSpeedCard = false; showTransposeCard = false; showVisualCard = false }
+                            }
+                        },
+                        onToggleTranspose: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                showTransposeCard.toggle()
+                                if showTransposeCard { showSpeedCard = false; showAbCard = false; showVisualCard = false }
+                            }
+                        },
+                        onOpenMixer: {
+                            showVisualCard = false; showSpeedCard = false; showAbCard = false; showTransposeCard = false
+                            activeSheet = .mixer
+                        }
+                    )
+                    .padding(.horizontal, sidePad)
+                    .padding(.bottom, 6)
+                }
+
+                // Layer 6: Jump-to-Time Modal
+                if showJumpModal {
+                    JumpToTimeModal(isPresented: $showJumpModal)
                 }
             }
-            .background(engine.themeMode == .dark ? Color(red: 0.04, green: 0.05, blue: 0.09) : Color(white: 0.95))
         }
+        // SINGLE Unified File Importer (.item allows .mid, .sf2, .mp3, .wav, .flac, .lrc reliably on iPad & iPhone)
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [.item],
-            allowsMultipleSelection: false
+            allowsMultipleSelection: (filePickerKind == .midi)
         ) { result in
-            if case .success(let urls) = result, let url = urls.first {
+            if case .success(let urls) = result, !urls.isEmpty {
                 let kindStr: String
                 switch filePickerKind {
                 case .midi: kindStr = "midi"
@@ -85,13 +178,13 @@ struct ContentView: View {
                 case .audio: kindStr = "audio"
                 case .lrc: kindStr = "lrc"
                 }
-                engine.importFile(url: url, expectedKind: kindStr)
+                engine.importFiles(urls: urls, expectedKind: kindStr)
             }
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .mixer:
-                MixerSheetView(onPickAudio: {
+                TrackMixerSheetView(onPickAudio: {
                     activeSheet = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openPicker(.audio) }
                 }).environmentObject(engine)
@@ -105,11 +198,8 @@ struct ContentView: View {
                     activeSheet = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openPicker(.midi) }
                 }).environmentObject(engine)
-            case .settings:
-                SettingsSheetView(onImportLyrics: {
-                    activeSheet = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openPicker(.lrc) }
-                }).environmentObject(engine)
+            case .bgEditor:
+                BackgroundImageEditorSheet().environmentObject(engine)
             }
         }
     }
@@ -117,63 +207,5 @@ struct ContentView: View {
     private func openPicker(_ kind: ActiveFilePicker) {
         filePickerKind = kind
         showFileImporter = true
-    }
-
-    @ViewBuilder
-    private func topBar(isWide: Bool) -> some View {
-        HStack(spacing: isWide ? 10 : 6) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(engine.song?.title ?? engine.audioTrackName ?? "LuminaMIDI ProMax")
-                    .font(isWide ? .headline : .subheadline.bold())
-                    .foregroundColor(.primary)
-                    .lineLimit(1)
-                Text("\(engine.sf2Name) · \(engine.statusMessage)")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            HStack(spacing: isWide ? 8 : 5) {
-                Button { openPicker(.midi) } label: { Label("MIDI", systemImage: "music.note") }.buttonStyle(.bordered)
-                Button { activeSheet = .soundFont } label: { Label("SF2", systemImage: "waveform") }.buttonStyle(.bordered)
-                Button { activeSheet = .mixer } label: { Label("调音台", systemImage: "slider.vertical.3") }.buttonStyle(.borderedProminent)
-                Button { activeSheet = .playlist } label: { Image(systemName: "list.bullet") }.buttonStyle(.bordered)
-                Button { activeSheet = .settings } label: { Image(systemName: "gearshape.fill") }.buttonStyle(.bordered)
-            }
-            .font(.caption)
-        }
-    }
-
-    @ViewBuilder
-    private func bottomTransportBar(isWide: Bool) -> some View {
-        HStack(spacing: 12) {
-            Button { engine.seek(to: max(0, engine.positionSec - 5)) } label: {
-                Image(systemName: "gobackward.5").font(.title3)
-            }
-            Button { engine.togglePlayPause() } label: {
-                Image(systemName: engine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: isWide ? 34 : 30))
-            }
-            Button { engine.seek(to: min(engine.durationSec, engine.positionSec + 5)) } label: {
-                Image(systemName: "goforward.5").font(.title3)
-            }
-            Text(formatTime(engine.positionSec))
-                .font(.caption.monospacedDigit())
-                .foregroundColor(.secondary)
-                .frame(width: 40, alignment: .trailing)
-            Slider(value: Binding(
-                get: { min(max(0.0, engine.positionSec), max(1.0, engine.durationSec)) },
-                set: { engine.seek(to: $0) }
-            ), in: 0...max(1.0, engine.durationSec))
-            Text(formatTime(engine.durationSec))
-                .font(.caption.monospacedDigit())
-                .foregroundColor(.secondary)
-                .frame(width: 40, alignment: .leading)
-        }
-    }
-
-    private func formatTime(_ s: Double) -> String {
-        let t = max(0, Int(s))
-        return String(format: "%d:%02d", t / 60, t % 60)
     }
 }
