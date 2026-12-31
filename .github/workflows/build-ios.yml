@@ -1,4 +1,4 @@
-name: Build LuminaMIDI iOS (.ipa)
+name: Build LuminaMIDI iOS ProMax (.ipa)
 
 on:
   push:
@@ -13,7 +13,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Patch, Generate Project & Build Unsigned .ipa
+      - name: Generate Project & Build Unsigned .ipa
         run: |
           APP_SWIFT=$(find . -name "LuminaMIDIApp.swift" -type f | head -n 1)
           if [ -z "$APP_SWIFT" ]; then
@@ -26,15 +26,8 @@ jobs:
           SRC_NAME=$(basename "$SRC_DIR")
           cd "$PROJ_ROOT"
 
-          # 1. 修复 Objective-C init 方法返回 void 导致的编译报错
-          find "$SRC_NAME" -type f \( -name "*.h" -o -name "*.mm" -o -name "*.swift" \) -exec sed -i '' 's/initWithSampleRate/configureSampleRate/g' {} +
-
-          # 2. 修复 SwiftUI .onChange 在 iOS 16 目标下的双参数语法报错
-          find "$SRC_NAME" -type f -name "*.swift" -exec sed -i '' 's/{ _, _ in/{ _ in/g' {} +
-
           brew install xcodegen
 
-          # 3. 生成标准工程，显式排除 Info.plist 防止重复拷贝报错
           cat <<EOF > project.yml
           name: LuminaMIDI
           options:
@@ -86,12 +79,12 @@ jobs:
 
           mkdir -p Payload
           cp -r build_out/LuminaMIDI.app Payload/
-          zip -r -y "$GITHUB_WORKSPACE/LuminaMIDI_Unsigned.ipa" Payload
-          ls -lh "$GITHUB_WORKSPACE/LuminaMIDI_Unsigned.ipa"
+          zip -r -y "$GITHUB_WORKSPACE/LuminaMIDI_ProMax_Unsigned.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/LuminaMIDI_ProMax_Unsigned.ipa"
 
       - name: Upload .ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LuminaMIDI-iOS-IPA
-          path: LuminaMIDI_Unsigned.ipa
+          name: LuminaMIDI-iOS-ProMax-IPA
+          path: LuminaMIDI_ProMax_Unsigned.ipa
           retention-days: 14
