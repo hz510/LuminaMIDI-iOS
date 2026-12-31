@@ -1,6 +1,150 @@
 import SwiftUI
 import UIKit
 
+// MARK: - 1:1 Pinhole 3D Perspective Camera (Waterfall: Vertical Falling Notes + Bottom 3D Keyboard)
+private struct Camera3DWaterfall {
+    let vx: CGFloat
+    let vy: CGFloat
+    let horizonDistH: CGFloat // strikeY - vy
+    let kDepth: CGFloat
+
+    func scaleAtZ(_ z: CGFloat) -> CGFloat {
+        1.0 / max(0.12, 1.0 + kDepth * z)
+    }
+
+    func project(xAtStrike: CGFloat, yElevPx: CGFloat, z: CGFloat) -> CGPoint {
+        let s = scaleAtZ(z)
+        return CGPoint(
+            x: vx + (xAtStrike - vx) * s,
+            y: vy + (horizonDistH - yElevPx) * s
+        )
+    }
+
+    func keyScaleAtDy(_ dyBelowStrike: CGFloat) -> CGFloat {
+        1.0 + dyBelowStrike / horizonDistH
+    }
+
+    func projectKeyPoint(xAtStrike: CGFloat, yElevPx: CGFloat, dyBelowStrike: CGFloat) -> CGPoint {
+        let s = keyScaleAtDy(dyBelowStrike)
+        return CGPoint(
+            x: vx + (xAtStrike - vx) * s,
+            y: vy + (horizonDistH + dyBelowStrike) - yElevPx * s
+        )
+    }
+
+    static func build(
+        width: CGFloat,
+        strikeY: CGFloat,
+        view3D: PianoView3D,
+        wallSec: Double,
+        freeYaw: Double,
+        freePitch: Double
+    ) -> Camera3DWaterfall {
+        let sway: CGFloat
+        switch view3D {
+        case .orbit3D: sway = CGFloat(sin(wallSec * 0.45)) * width * 0.14
+        case .free3D: sway = CGFloat(freeYaw) * width * 0.55
+        default: sway = 0
+        }
+        let vx = width * 0.5 + sway
+
+        let k: CGFloat
+        let spanRatio: CGFloat
+        switch view3D {
+        case .stage3D:
+            k = 0.90; spanRatio = 0.98
+        case .cockpit3D:
+            k = 1.85; spanRatio = 0.86
+        case .orbit3D:
+            k = 1.25; spanRatio = 0.94
+        case .free3D:
+            let p = CGFloat(min(1.0, max(0.05, freePitch)))
+            k = 0.25 + p * 2.15
+            spanRatio = 1.0 - p * 0.16
+        case .flat2D:
+            k = 0.0001; spanRatio = 1.0
+        }
+
+        let visibleSpan = max(80.0, strikeY) * spanRatio
+        let hDist = visibleSpan * (1.0 + k) / k
+        let vy = strikeY - hDist
+        return Camera3DWaterfall(vx: vx, vy: vy, horizonDistH: hDist, kDepth: k)
+    }
+}
+
+// MARK: - 1:1 Pinhole 3D Perspective Camera (Horizontal: Left Vertical 3D Keyboard + Flowing Notes)
+private struct Camera3DHorizontal {
+    let vx: CGFloat
+    let vy: CGFloat
+    let horizonDistW: CGFloat // vx - playheadX
+    let kDepth: CGFloat
+
+    func scaleAtZ(_ z: CGFloat) -> CGFloat {
+        1.0 / max(0.12, 1.0 + kDepth * z)
+    }
+
+    func project(yAtStrike: CGFloat, xElevPx: CGFloat, z: CGFloat) -> CGPoint {
+        let s = scaleAtZ(z)
+        return CGPoint(
+            x: vx - (horizonDistW - xElevPx) * s,
+            y: vy + (yAtStrike - vy) * s
+        )
+    }
+
+    func keyScaleAtDxLeft(_ dxLeft: CGFloat) -> CGFloat {
+        1.0 + dxLeft / horizonDistW
+    }
+
+    func projectKeyPoint(yAtStrike: CGFloat, xElevPx: CGFloat, dxLeft: CGFloat) -> CGPoint {
+        let s = keyScaleAtDxLeft(dxLeft)
+        return CGPoint(
+            x: vx - (horizonDistW + dxLeft) + xElevPx * s,
+            y: vy + (yAtStrike - vy) * s
+        )
+    }
+
+    static func build(
+        width: CGFloat,
+        usableH: CGFloat,
+        playheadX: CGFloat,
+        view3D: PianoView3D,
+        wallSec: Double,
+        freeYaw: Double,
+        freePitch: Double
+    ) -> Camera3DHorizontal {
+        let sway: CGFloat
+        switch view3D {
+        case .orbit3D: sway = CGFloat(sin(wallSec * 0.45)) * usableH * 0.14
+        case .free3D: sway = CGFloat(freeYaw) * usableH * 0.55
+        default: sway = 0
+        }
+        let vy = usableH * 0.5 + sway
+
+        let k: CGFloat
+        let spanRatio: CGFloat
+        switch view3D {
+        case .stage3D:
+            k = 0.90; spanRatio = 0.98
+        case .cockpit3D:
+            k = 1.85; spanRatio = 0.86
+        case .orbit3D:
+            k = 1.25; spanRatio = 0.94
+        case .free3D:
+            let p = CGFloat(min(1.0, max(0.05, freePitch)))
+            k = 0.25 + p * 2.15
+            spanRatio = 1.0 - p * 0.16
+        case .flat2D:
+            k = 0.0001; spanRatio = 1.0
+        }
+
+        let rollSpan = max(80.0, width - playheadX)
+        let visibleSpan = rollSpan * spanRatio
+        let wDist = visibleSpan * (1.0 + k) / k
+        let vx = playheadX + wDist
+        return Camera3DHorizontal(vx: vx, vy: vy, horizonDistW: wDist, kDepth: k)
+    }
+}
+
 // MARK: - 60fps Particle Engine (Key-Strike Sparks + Kimi Meteor Comet Dust)
 final class RollParticleEngine {
     struct Spark {
@@ -31,7 +175,7 @@ final class RollParticleEngine {
                 if horizontal {
                     s.vx *= 0.94
                 } else {
-                    s.vy += 90 * dt // subtle gravity arc
+                    s.vy += 90 * dt
                 }
                 next.append(s)
             }
@@ -287,29 +431,34 @@ struct PianoRollCanvasView: View {
         return rects
     }
 
-    // MARK: - Polyphonic Multi-Touch Hit Testing
+    // MARK: - Polyphonic Multi-Touch Hit Testing (Perspective-Accurate in 3D!)
     private func handlePolyphonicTouches(points: [CGPoint], size: CGSize) {
         let (lo, hi) = keyRange()
         var newPitches: Set<Int> = []
+        let wallSec = Date().timeIntervalSinceReferenceDate
 
         if engine.rollMode == .waterfall {
             let isLandscape = size.width > size.height
             let kbH: CGFloat = min(isLandscape ? 88 : 108, size.height * (isLandscape ? 0.20 : 0.145))
             let kbTop = size.height - bottomInset - kbH
             let rects = buildWaterfallKeyRects(width: size.width, lo: lo, hi: hi)
+            let cam = Camera3DWaterfall.build(width: size.width, strikeY: kbTop, view3D: engine.view3D, wallSec: wallSec, freeYaw: engine.freeYaw, freePitch: engine.freePitch)
             let blackH = kbH * 0.62
 
             for pt in points {
                 guard pt.y >= kbTop - 8 && pt.y <= kbTop + kbH + 6 else { continue }
+                let dy = max(0, min(kbH, pt.y - kbTop))
+                let s = (engine.view3D == .flat2D) ? 1.0 : cam.keyScaleAtDy(dy)
+                let unprojX = cam.vx + (pt.x - cam.vx) / max(0.2, s)
                 var hit: Int? = nil
                 if pt.y <= kbTop + blackH {
                     for p in lo...hi where GmInstruments.isBlackKey(p) {
-                        if let r = rects[p], pt.x >= r.x && pt.x <= r.x + r.w { hit = p; break }
+                        if let r = rects[p], unprojX >= r.x && unprojX <= r.x + r.w { hit = p; break }
                     }
                 }
                 if hit == nil {
                     for p in lo...hi where !GmInstruments.isBlackKey(p) {
-                        if let r = rects[p], pt.x >= r.x && pt.x <= r.x + r.w { hit = p; break }
+                        if let r = rects[p], unprojX >= r.x && unprojX <= r.x + r.w { hit = p; break }
                     }
                 }
                 if let p = hit { newPitches.insert(p) }
@@ -318,10 +467,15 @@ struct PianoRollCanvasView: View {
             let usableH = max(1, size.height - bottomInset)
             let kbW: CGFloat = min(76, size.width * 0.14)
             let rects = buildHorizontalKeyRects(height: usableH, lo: lo, hi: hi)
+            let camH = Camera3DHorizontal.build(width: size.width, usableH: usableH, playheadX: kbW, view3D: engine.view3D, wallSec: wallSec, freeYaw: engine.freeYaw, freePitch: engine.freePitch)
+
             for pt in points {
                 guard pt.x <= kbW + 8 && pt.y <= usableH else { continue }
+                let dxLeft = max(0, min(kbW, kbW - pt.x))
+                let s = (engine.view3D == .flat2D) ? 1.0 : camH.keyScaleAtDxLeft(dxLeft)
+                let unprojY = camH.vy + (pt.y - camH.vy) / max(0.2, s)
                 for p in lo...hi {
-                    if let r = rects[p], pt.y >= r.y && pt.y <= r.y + r.h {
+                    if let r = rects[p], unprojY >= r.y && unprojY <= r.y + r.h {
                         newPitches.insert(p); break
                     }
                 }
@@ -337,65 +491,7 @@ struct PianoRollCanvasView: View {
         }
     }
 
-    // MARK: - Unified 3D Camera Parameters
-    private func cameraParams(span: CGFloat, wallSec: Double) -> (kDepth: CGFloat, yawShift: CGFloat) {
-        switch engine.view3D {
-        case .flat2D: return (0.0001, 0)
-        case .stage3D: return (0.90, 0)
-        case .cockpit3D: return (1.85, 0)
-        case .orbit3D: return (1.25, CGFloat(sin(wallSec * 0.45)) * span * 0.14)
-        case .free3D:
-            let k = CGFloat(0.25 + min(1.0, max(0.05, engine.freePitch)) * 2.15)
-            let y = CGFloat(engine.freeYaw) * span * 0.55
-            return (k, y)
-        }
-    }
-
-    private func projectWaterfall(x: CGFloat, z: CGFloat, width: CGFloat, strikeY: CGFloat, kDepth: CGFloat, yawShift: CGFloat) -> CGPoint {
-        if engine.view3D == .flat2D {
-            return CGPoint(x: x, y: strikeY * (1.0 - z))
-        }
-        let scale = 1.0 / max(0.12, 1.0 + kDepth * z)
-        let vx = width * 0.5 + yawShift
-        let px = vx + (x - vx) * scale
-        let py = strikeY * (1.0 - z * scale)
-        return CGPoint(x: px, y: py)
-    }
-
-    private func projectWaterfallKey(x: CGFloat, dyBelowStrike: CGFloat, width: CGFloat, strikeY: CGFloat, kDepth: CGFloat, yawShift: CGFloat) -> CGPoint {
-        if engine.view3D == .flat2D {
-            return CGPoint(x: x, y: strikeY + dyBelowStrike)
-        }
-        let horizonDist = max(120, strikeY / max(0.15, kDepth))
-        let scale = 1.0 + (dyBelowStrike / horizonDist) * 0.22
-        let vx = width * 0.5 + yawShift
-        let px = vx + (x - vx) * scale
-        return CGPoint(x: px, y: strikeY + dyBelowStrike)
-    }
-
-    private func projectHorizontal(y: CGFloat, z: CGFloat, kbW: CGFloat, rollW: CGFloat, usableH: CGFloat, kDepth: CGFloat, yawShift: CGFloat) -> CGPoint {
-        if engine.view3D == .flat2D {
-            return CGPoint(x: kbW + z * rollW, y: y)
-        }
-        let scale = 1.0 / max(0.12, 1.0 + kDepth * z)
-        let vy = usableH * 0.5 + yawShift
-        let py = vy + (y - vy) * scale
-        let px = kbW + (z * rollW) * scale
-        return CGPoint(x: px, y: py)
-    }
-
-    private func projectHorizontalKey(y: CGFloat, dxLeftOfStrike: CGFloat, kbW: CGFloat, rollW: CGFloat, usableH: CGFloat, kDepth: CGFloat, yawShift: CGFloat) -> CGPoint {
-        if engine.view3D == .flat2D {
-            return CGPoint(x: kbW - dxLeftOfStrike, y: y)
-        }
-        let horizonDist = max(120, rollW / max(0.15, kDepth))
-        let scale = 1.0 + (dxLeftOfStrike / horizonDist) * 0.22
-        let vy = usableH * 0.5 + yawShift
-        let py = vy + (y - vy) * scale
-        return CGPoint(x: kbW - dxLeftOfStrike, y: py)
-    }
-
-    // MARK: - WATERFALL MODE
+    // MARK: - WATERFALL MODE (Vertical Piano Roll + Bottom 3D/2D Keyboard)
     private func drawWaterfall(ctx: inout GraphicsContext, size: CGSize, wallSec: Double) {
         let now = engine.positionSec
         let isLandscape = size.width > size.height
@@ -404,15 +500,19 @@ struct PianoRollCanvasView: View {
         let (lo, hi) = keyRange()
         let keyRects = buildWaterfallKeyRects(width: size.width, lo: lo, hi: hi)
         let lookahead = max(1.0, engine.lookaheadSec)
-        let cam = cameraParams(span: size.width, wallSec: wallSec)
+        let is3D = (engine.view3D != .flat2D)
+        let cam = Camera3DWaterfall.build(
+            width: size.width, strikeY: strikeY, view3D: engine.view3D,
+            wallSec: wallSec, freeYaw: engine.freeYaw, freePitch: engine.freePitch
+        )
 
-        // Subtle octave grid lines
-        let gridCol = Color.white.opacity(0.055)
+        // Octave & Lane Guide Lines (100% collinear with keyboard key edges!)
+        let gridCol = Color.white.opacity(0.065)
         for p in lo...hi where !GmInstruments.isBlackKey(p) && p % 12 == 0 {
             if let r = keyRects[p] {
                 var gp = Path()
-                gp.move(to: projectWaterfall(x: r.x, z: 1.0, width: size.width, strikeY: strikeY, kDepth: cam.kDepth, yawShift: cam.yawShift))
-                gp.addLine(to: projectWaterfall(x: r.x, z: 0.0, width: size.width, strikeY: strikeY, kDepth: cam.kDepth, yawShift: cam.yawShift))
+                gp.move(to: cam.project(xAtStrike: r.x, yElevPx: 0, z: 1.0))
+                gp.addLine(to: cam.project(xAtStrike: r.x, yElevPx: 0, z: 0.0))
                 ctx.stroke(gp, with: .color(gridCol), lineWidth: 0.9)
             }
         }
@@ -443,13 +543,12 @@ struct PianoRollCanvasView: View {
 
                 drawWaterfallNote(
                     ctx: &ctx, x: kr.x, w: kr.w, zHead: zHead, zTail: zTail,
-                    width: size.width, strikeY: strikeY, kDepth: cam.kDepth, yawShift: cam.yawShift,
-                    col: col, isPlayingNow: isPlayingNow
+                    cam: cam, is3D: is3D, col: col, isPlayingNow: isPlayingNow
                 )
             }
         }
 
-        // Emit key-strike spark bursts for newly pressed keys (MIDI + Live Multi-Touch)
+        // Emit key-strike spark bursts
         let currentActive = Set(activeColors.keys)
         if engine.enableParticles {
             for p in currentActive.subtracting(particleEngine.prevActivePitches) {
@@ -471,34 +570,39 @@ struct PianoRollCanvasView: View {
             )
         )
 
-        // 3D Perspective-Aligned Bottom Piano Keyboard
-        drawBottomPianoKeyboard3D(
-            ctx: &ctx, width: size.width, yStart: strikeY, kbH: kbH,
-            lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors,
-            kDepth: cam.kDepth, yawShift: cam.yawShift
-        )
+        // Exact 3D/2D Bottom Piano Keyboard
+        if is3D {
+            drawBottomPianoKeyboard3D(
+                ctx: &ctx, width: size.width, yStart: strikeY, kbH: kbH,
+                cam: cam, lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors
+            )
+        } else {
+            drawBottomPianoKeyboard2D(
+                ctx: &ctx, width: size.width, yStart: strikeY, kbH: kbH,
+                lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors
+            )
+        }
     }
 
     private func drawWaterfallNote(
         ctx: inout GraphicsContext,
         x: CGFloat, w: CGFloat, zHead: CGFloat, zTail: CGFloat,
-        width: CGFloat, strikeY: CGFloat, kDepth: CGFloat, yawShift: CGFloat,
-        col: Color, isPlayingNow: Bool
+        cam: Camera3DWaterfall, is3D: Bool, col: Color, isPlayingNow: Bool
     ) {
         let pad: CGFloat = max(0.8, w * 0.07)
         let x0 = x + pad
         let x1 = x + w - pad
         let cx = (x0 + x1) * 0.5
 
-        let pTL = projectWaterfall(x: x0, z: zTail, width: width, strikeY: strikeY, kDepth: kDepth, yawShift: yawShift)
-        let pTR = projectWaterfall(x: x1, z: zTail, width: width, strikeY: strikeY, kDepth: kDepth, yawShift: yawShift)
-        let pBR = projectWaterfall(x: x1, z: zHead, width: width, strikeY: strikeY, kDepth: kDepth, yawShift: yawShift)
-        let pBL = projectWaterfall(x: x0, z: zHead, width: width, strikeY: strikeY, kDepth: kDepth, yawShift: yawShift)
+        let pTL = cam.project(xAtStrike: x0, yElevPx: 0, z: zTail)
+        let pTR = cam.project(xAtStrike: x1, yElevPx: 0, z: zTail)
+        let pBR = cam.project(xAtStrike: x1, yElevPx: 0, z: zHead)
+        let pBL = cam.project(xAtStrike: x0, yElevPx: 0, z: zHead)
 
         switch engine.noteBarStyle {
         case .kimiMeteor:
-            let pHead = projectWaterfall(x: cx, z: zHead, width: width, strikeY: strikeY, kDepth: kDepth, yawShift: yawShift)
-            let pTail = projectWaterfall(x: cx, z: zTail, width: width, strikeY: strikeY, kDepth: kDepth, yawShift: yawShift)
+            let pHead = cam.project(xAtStrike: cx, yElevPx: 0, z: zHead)
+            let pTail = cam.project(xAtStrike: cx, yElevPx: 0, z: zTail)
             let headHalfW = max(1.8, (pBR.x - pBL.x) * 0.5)
 
             if engine.enableParticles && Int.random(in: 0..<9) == 0 {
@@ -563,134 +667,236 @@ struct PianoRollCanvasView: View {
             }
             ctx.fill(Path(ellipseIn: CGRect(x: pHead.x - r * 0.7, y: pHead.y - r * 0.7, width: r * 1.4, height: r * 1.4)), with: .color(.white))
 
-        case .rounded:
-            if engine.view3D == .flat2D {
+        case .rounded, .rectangle:
+            if !is3D {
                 let rect = CGRect(x: pTL.x, y: pTL.y, width: max(2, pTR.x - pTL.x), height: max(3, pBL.y - pTL.y))
-                let cr = min(rect.width * 0.45, 7.0)
-                ctx.fill(Path(roundedRect: rect, cornerRadius: cr), with: .linearGradient(Gradient(colors: [col.opacity(0.75), Color.lerp(col, .white, t: isPlayingNow ? 0.35 : 0.12)]), startPoint: pTL, endPoint: pBL))
-                ctx.stroke(Path(roundedRect: rect, cornerRadius: cr), with: .color(.white.opacity(isPlayingNow ? 0.75 : 0.26)), lineWidth: 0.9)
+                let cr: CGFloat = (engine.noteBarStyle == .rounded) ? min(rect.width * 0.45, 7.0) : 1.5
+                ctx.fill(Path(roundedRect: rect, cornerRadius: cr), with: .linearGradient(Gradient(colors: [col.opacity(0.76), Color.lerp(col, .white, t: isPlayingNow ? 0.35 : 0.12)]), startPoint: pTL, endPoint: pBL))
+                ctx.stroke(Path(roundedRect: rect, cornerRadius: cr), with: .color(.white.opacity(isPlayingNow ? 0.75 : 0.24)), lineWidth: 0.85)
             } else {
-                var quad = Path(); quad.move(to: pTL); quad.addLine(to: pTR); quad.addLine(to: pBR); quad.addLine(to: pBL); quad.closeSubpath()
-                ctx.fill(quad, with: .linearGradient(Gradient(colors: [col.opacity(0.76), Color.lerp(col, .white, t: isPlayingNow ? 0.35 : 0.14)]), startPoint: pTL, endPoint: pBL))
-                ctx.stroke(quad, with: .color(.white.opacity(isPlayingNow ? 0.75 : 0.26)), lineWidth: 0.9)
-            }
+                // 3D Extruded Prism Note Bar aligned with the exact same vanishing point
+                let elev: CGFloat = (engine.view3D == .cockpit3D) ? 11.0 : 8.0
+                let tTL = cam.project(xAtStrike: x0, yElevPx: elev, z: zTail)
+                let tTR = cam.project(xAtStrike: x1, yElevPx: elev, z: zTail)
+                let tBR = cam.project(xAtStrike: x1, yElevPx: elev, z: zHead)
+                let tBL = cam.project(xAtStrike: x0, yElevPx: elev, z: zHead)
 
-        case .rectangle:
-            var quad = Path(); quad.move(to: pTL); quad.addLine(to: pTR); quad.addLine(to: pBR); quad.addLine(to: pBL); quad.closeSubpath()
-            ctx.fill(quad, with: .color(col.opacity(isPlayingNow ? 0.96 : 0.84)))
-            ctx.stroke(quad, with: .color(.white.opacity(isPlayingNow ? 0.72 : 0.22)), lineWidth: 0.8)
+                if cx < cam.vx {
+                    var side = Path(); side.move(to: pTR); side.addLine(to: tTR); side.addLine(to: tBR); side.addLine(to: pBR); side.closeSubpath()
+                    ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45)))
+                } else {
+                    var side = Path(); side.move(to: pTL); side.addLine(to: tTL); side.addLine(to: tBL); side.addLine(to: pBL); side.closeSubpath()
+                    ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45)))
+                }
+
+                var front = Path(); front.move(to: tBL); front.addLine(to: tBR); front.addLine(to: pBR); front.addLine(to: pBL); front.closeSubpath()
+                ctx.fill(front, with: .color(Color.lerp(col, Color(hex: 0x0C0E14), t: 0.30)))
+
+                var topFace = Path(); topFace.move(to: tTL); topFace.addLine(to: tTR); topFace.addLine(to: tBR); topFace.addLine(to: tBL); topFace.closeSubpath()
+                ctx.fill(topFace, with: .linearGradient(Gradient(colors: [col.opacity(0.80), Color.lerp(col, .white, t: isPlayingNow ? 0.40 : 0.16)]), startPoint: tTL, endPoint: tBL))
+                ctx.stroke(topFace, with: .color(.white.opacity(isPlayingNow ? 0.78 : 0.28)), lineWidth: 0.85)
+            }
         }
     }
 
-    // MARK: - 3D Perspective Bottom Piano Keyboard (Seamless Perspective with 3D Waterfall)
+    // MARK: - 1:1 3D Bottom Piano Keyboard (Exact Android drawBottomPianoKeyboard3D)
     private func drawBottomPianoKeyboard3D(
         ctx: inout GraphicsContext,
         width: CGFloat, yStart: CGFloat, kbH: CGFloat,
-        lo: Int, hi: Int, keyRects: [Int: (x: CGFloat, w: CGFloat)],
-        activeColors: [Int: Color], kDepth: CGFloat, yawShift: CGFloat
+        cam: Camera3DWaterfall, lo: Int, hi: Int,
+        keyRects: [Int: (x: CGFloat, w: CGFloat)], activeColors: [Int: Color]
     ) {
-        ctx.fill(Path(CGRect(x: 0, y: yStart, width: width, height: kbH + 8)), with: .color(Color(hex: 0x0B0D13)))
-        let frontLipH: CGFloat = (engine.view3D == .flat2D) ? 0 : 7.0
-        let topFaceH = kbH - frontLipH
+        let frontLipH = min(30.0, max(14.0, kbH * 0.22))
+        let topDepthH = kbH - frontLipH
+        let maxWhiteTravel = frontLipH * 0.54
+        let maxBlackTravel = frontLipH * 0.46
 
-        // 1. White Keys (3D Trapezoidal Top Surface + Front Ivory Lip)
+        // Recessed keybed & grand-piano burgundy felt strip
+        ctx.fill(
+            Path(CGRect(x: 0, y: yStart, width: width, height: kbH)),
+            with: .linearGradient(Gradient(colors: [Color(hex: 0x090B10), Color(hex: 0x141822)]), startPoint: CGPoint(x: 0, y: yStart), endPoint: CGPoint(x: 0, y: yStart + kbH))
+        )
+        ctx.fill(Path(CGRect(x: 0, y: yStart, width: width, height: 3.2)), with: .color(Color(hex: 0x3A1E24)))
+
+        // 1. White Keys Pass (100% collinear with MIDI lane edges via cam.projectKeyPoint)
         for p in lo...hi where !GmInstruments.isBlackKey(p) {
             guard let kr = keyRects[p] else { continue }
             let litCol = activeColors[p]
             let press: CGFloat = (litCol != nil) ? 1.0 : 0.0
-            let shiftY = press * 3.8
+            let glowCol = litCol ?? LuminaColors.accentChampagne
+            let travel = press * maxWhiteTravel
 
-            let tl = projectWaterfallKey(x: kr.x + 0.6, dyBelowStrike: shiftY, width: width, strikeY: yStart, kDepth: kDepth, yawShift: yawShift)
-            let tr = projectWaterfallKey(x: kr.x + kr.w - 0.6, dyBelowStrike: shiftY, width: width, strikeY: yStart, kDepth: kDepth, yawShift: yawShift)
-            let br = projectWaterfallKey(x: kr.x + kr.w - 0.6, dyBelowStrike: topFaceH + shiftY * 0.4, width: width, strikeY: yStart, kDepth: kDepth, yawShift: yawShift)
-            let bl = projectWaterfallKey(x: kr.x + 0.6, dyBelowStrike: topFaceH + shiftY * 0.4, width: width, strikeY: yStart, kDepth: kDepth, yawShift: yawShift)
+            let bxL = kr.x + 0.7
+            let bxR = kr.x + kr.w - 0.7
+
+            let pBackL = cam.projectKeyPoint(xAtStrike: bxL, yElevPx: -travel * 0.15, dyBelowStrike: 3.0)
+            let pBackR = cam.projectKeyPoint(xAtStrike: bxR, yElevPx: -travel * 0.15, dyBelowStrike: 3.0)
+            let pFrontTopL = cam.projectKeyPoint(xAtStrike: bxL, yElevPx: -travel, dyBelowStrike: topDepthH)
+            let pFrontTopR = cam.projectKeyPoint(xAtStrike: bxR, yElevPx: -travel, dyBelowStrike: topDepthH)
+            let pFrontBotL = CGPoint(x: pFrontTopL.x, y: yStart + kbH + travel * 0.12)
+            let pFrontBotR = CGPoint(x: pFrontTopR.x, y: yStart + kbH + travel * 0.12)
 
             var topPoly = Path()
-            topPoly.move(to: tl); topPoly.addLine(to: tr); topPoly.addLine(to: br); topPoly.addLine(to: bl); topPoly.closeSubpath()
+            topPoly.move(to: pBackL); topPoly.addLine(to: pBackR); topPoly.addLine(to: pFrontTopR); topPoly.addLine(to: pFrontTopL); topPoly.closeSubpath()
 
-            let topCol = litCol != nil ? Color.lerp(Color(hex: 0xCFCDC7), litCol!, t: 0.86) : Color(hex: 0xCFCDC7)
-            let midCol = litCol != nil ? Color.lerp(Color(hex: 0xE8E6E0), litCol!, t: 0.52) : Color(hex: 0xECEAE4)
-            let botCol = litCol != nil ? Color.lerp(Color(hex: 0xDAD8D2), litCol!, t: 0.30) : Color(hex: 0xDCDAD3)
+            let topStart = Color.lerp(Color(hex: 0xC8C6C0), glowCol.opacity(0.92), t: Double(press) * 0.82)
+            let topMid = Color.lerp(Color(hex: 0xE7E5DF), Color.lerp(glowCol, Color(hex: 0xF2F0EA), t: 0.35), t: Double(press) * 0.72)
+            let topEnd = Color.lerp(Color(hex: 0xDDDAD3), Color.lerp(glowCol, Color(hex: 0xE6E3DC), t: 0.45), t: Double(press) * 0.65)
+            ctx.fill(topPoly, with: .linearGradient(Gradient(colors: [topStart, topMid, topEnd]), startPoint: CGPoint(x: pBackL.x, y: pBackL.y), endPoint: CGPoint(x: pFrontTopL.x, y: pFrontTopL.y)))
+            ctx.stroke(topPoly, with: .color(.white.opacity(0.22 * (1.0 - Double(press) * 0.4))), lineWidth: 0.75)
 
-            ctx.fill(topPoly, with: .linearGradient(Gradient(colors: [topCol, midCol, botCol]), startPoint: CGPoint(x: (tl.x + tr.x) * 0.5, y: tl.y), endPoint: CGPoint(x: (bl.x + br.x) * 0.5, y: bl.y)))
+            var lipPoly = Path()
+            lipPoly.move(to: pFrontTopL); lipPoly.addLine(to: pFrontTopR); lipPoly.addLine(to: pFrontBotR); lipPoly.addLine(to: pFrontBotL); lipPoly.closeSubpath()
+            let lipTop = Color.lerp(Color(hex: 0xB5B2AA), glowCol.opacity(0.78), t: Double(press) * 0.70)
+            let lipBot = Color.lerp(Color(hex: 0x8E8B84), Color.lerp(glowCol, Color(hex: 0x282C36), t: 0.55), t: Double(press) * 0.70)
+            ctx.fill(lipPoly, with: .linearGradient(Gradient(colors: [lipTop, lipBot]), startPoint: pFrontTopL, endPoint: pFrontBotL))
 
-            // 3D Front vertical thickness face
-            if frontLipH > 0 {
-                let lipH = max(2.0, frontLipH - press * 3.0)
-                var lip = Path()
-                lip.move(to: bl); lip.addLine(to: br)
-                lip.addLine(to: CGPoint(x: br.x, y: br.y + lipH))
-                lip.addLine(to: CGPoint(x: bl.x, y: bl.y + lipH))
-                lip.closeSubpath()
-                ctx.fill(lip, with: .color(litCol != nil ? Color.lerp(Color(hex: 0xA8A49C), litCol!, t: 0.45) : Color(hex: 0xAAA79F)))
-            }
+            var edgeTop = Path(); edgeTop.move(to: pFrontTopL); edgeTop.addLine(to: pFrontTopR)
+            ctx.stroke(edgeTop, with: .color(.white.opacity(0.38)), lineWidth: 0.9)
+            var seam = Path(); seam.move(to: pBackR); seam.addLine(to: pFrontTopR); seam.addLine(to: pFrontBotR)
+            ctx.stroke(seam, with: .color(Color(hex: 0x0D0F14, alpha: 0.35)), lineWidth: 1.0)
 
-            if engine.enableGlow, let lc = litCol {
-                let gr = kr.w * 0.95
-                ctx.fill(Path(ellipseIn: CGRect(x: (tl.x + tr.x) * 0.5 - gr, y: yStart - gr * 0.4, width: gr * 2, height: gr * 1.1)), with: .color(lc.opacity(0.36)))
+            if engine.enableGlow && press > 0.08 {
+                let r = kr.w * 0.85
+                ctx.fill(Path(ellipseIn: CGRect(x: (pBackL.x + pBackR.x) * 0.5 - r, y: pBackL.y + 4 - r, width: r * 2, height: r * 2)), with: .color(glowCol.opacity(0.34)))
             }
 
             if p % 12 == 0 && kr.w >= 11 {
                 let lbl = Text(GmInstruments.noteName(p))
                     .font(.system(size: min(10.5, max(7.5, kr.w * 0.40)), weight: .semibold))
-                    .foregroundColor(litCol != nil ? Color(hex: 0x151820) : Color(hex: 0x6B707B))
-                ctx.draw(lbl, at: CGPoint(x: (bl.x + br.x) * 0.5, y: bl.y - 8))
+                    .foregroundColor(press > 0.3 ? Color(hex: 0x151820) : Color(hex: 0x6B707B))
+                ctx.draw(lbl, at: CGPoint(x: (pFrontTopL.x + pFrontTopR.x) * 0.5, y: pFrontTopL.y - 7))
             }
         }
 
-        // 2. Black Keys (3D Extruded Obsidian Prism with Front Bevel)
-        let blackH = topFaceH * 0.62
-        let blkFrontH: CGFloat = (engine.view3D == .flat2D) ? 0 : 6.0
+        // 2. Raised 3D Black Keys Pass (ordered farthest-from-vanishing-point first)
+        let blackDepthDy = topDepthH * 0.62
+        let blackBaseElev = min(18.0, max(8.0, frontLipH * 0.62))
+        let blackKeys = (lo...hi).filter { GmInstruments.isBlackKey($0) }.sorted { a, b in
+            let xa = keyRects[a].map { $0.x + $0.w * 0.5 } ?? 0
+            let xb = keyRects[b].map { $0.x + $0.w * 0.5 } ?? 0
+            return abs(xa - cam.vx) > abs(xb - cam.vx)
+        }
+
+        for p in blackKeys {
+            guard let kr = keyRects[p] else { continue }
+            let litCol = activeColors[p]
+            let press: CGFloat = (litCol != nil) ? 1.0 : 0.0
+            let glowCol = litCol ?? LuminaColors.accentChampagne
+            let elev = max(2.5, blackBaseElev - press * maxBlackTravel)
+
+            let bxL = kr.x
+            let bxR = kr.x + kr.w
+            let topInset = kr.w * 0.11
+            let txL = bxL + topInset
+            let txR = bxR - topInset
+
+            let baseBL = cam.projectKeyPoint(xAtStrike: bxL, yElevPx: 0, dyBelowStrike: 3.0)
+            let baseBR = cam.projectKeyPoint(xAtStrike: bxR, yElevPx: 0, dyBelowStrike: 3.0)
+            let baseFL = cam.projectKeyPoint(xAtStrike: bxL, yElevPx: 0, dyBelowStrike: blackDepthDy)
+            let baseFR = cam.projectKeyPoint(xAtStrike: bxR, yElevPx: 0, dyBelowStrike: blackDepthDy)
+
+            let topBL = cam.projectKeyPoint(xAtStrike: txL, yElevPx: elev * 0.35, dyBelowStrike: 3.0)
+            let topBR = cam.projectKeyPoint(xAtStrike: txR, yElevPx: elev * 0.35, dyBelowStrike: 3.0)
+            let topFL = cam.projectKeyPoint(xAtStrike: txL, yElevPx: elev, dyBelowStrike: blackDepthDy)
+            let topFR = cam.projectKeyPoint(xAtStrike: txR, yElevPx: elev, dyBelowStrike: blackDepthDy)
+
+            let shX = ((bxL + bxR) * 0.5 - cam.vx) * 0.012 + 2.5
+            let shY = elev * 0.42
+            var shPoly = Path()
+            shPoly.move(to: CGPoint(x: baseBL.x + shX, y: baseBL.y + 1))
+            shPoly.addLine(to: CGPoint(x: baseBR.x + shX, y: baseBR.y + 1))
+            shPoly.addLine(to: CGPoint(x: baseFR.x + shX, y: baseFR.y + shY))
+            shPoly.addLine(to: CGPoint(x: baseFL.x + shX, y: baseFL.y + shY))
+            shPoly.closeSubpath()
+            ctx.fill(shPoly, with: .color(.black.opacity(0.32)))
+
+            var leftWall = Path()
+            leftWall.move(to: baseBL); leftWall.addLine(to: topBL); leftWall.addLine(to: topFL); leftWall.addLine(to: baseFL); leftWall.closeSubpath()
+            ctx.fill(leftWall, with: .color(Color.lerp(Color(hex: 0x1F232C), glowCol.opacity(0.65), t: Double(press) * 0.55)))
+
+            var rightWall = Path()
+            rightWall.move(to: baseBR); rightWall.addLine(to: topBR); rightWall.addLine(to: topFR); rightWall.addLine(to: baseFR); rightWall.closeSubpath()
+            ctx.fill(rightWall, with: .color(Color.lerp(Color(hex: 0x12151C), glowCol.opacity(0.50), t: Double(press) * 0.55)))
+
+            var nose = Path()
+            nose.move(to: topFL); nose.addLine(to: topFR); nose.addLine(to: baseFR); nose.addLine(to: baseFL); nose.closeSubpath()
+            ctx.fill(nose, with: .linearGradient(Gradient(colors: [
+                Color.lerp(Color(hex: 0x2B303C), glowCol, t: Double(press) * 0.72),
+                Color.lerp(Color(hex: 0x0D0F14), Color.lerp(glowCol, Color(hex: 0x14171F), t: 0.45), t: Double(press) * 0.72)
+            ]), startPoint: topFL, endPoint: baseFL))
+
+            var topFace = Path()
+            topFace.move(to: topBL); topFace.addLine(to: topBR); topFace.addLine(to: topFR); topFace.addLine(to: topFL); topFace.closeSubpath()
+            let topGrad = (press > 0.05)
+                ? Gradient(colors: [Color.lerp(Color(hex: 0x282C36), Color(hex: 0xF3F1EC), t: 0.85), Color.lerp(Color(hex: 0x161921), glowCol, t: 0.88)])
+                : Gradient(colors: [Color(hex: 0x2E3340), Color(hex: 0x181C24), Color(hex: 0x11141B)])
+            ctx.fill(topFace, with: .linearGradient(topGrad, startPoint: topBL, endPoint: topFL))
+
+            var specEdge = Path(); specEdge.move(to: topFL); specEdge.addLine(to: topFR)
+            ctx.stroke(specEdge, with: .color(.white.opacity(0.24 + Double(press) * 0.32)), lineWidth: 0.85)
+        }
+    }
+
+    // MARK: - 2D Flat Bottom Piano Keyboard
+    private func drawBottomPianoKeyboard2D(
+        ctx: inout GraphicsContext,
+        width: CGFloat, yStart: CGFloat, kbH: CGFloat,
+        lo: Int, hi: Int, keyRects: [Int: (x: CGFloat, w: CGFloat)], activeColors: [Int: Color]
+    ) {
+        ctx.fill(Path(CGRect(x: 0, y: yStart, width: width, height: kbH + 4)), with: .color(Color(hex: 0x0B0D13)))
+
+        for p in lo...hi where !GmInstruments.isBlackKey(p) {
+            guard let kr = keyRects[p] else { continue }
+            let litCol = activeColors[p]
+            let press: CGFloat = (litCol != nil) ? 1.0 : 0.0
+            let shiftY = press * 3.8
+            let rect = CGRect(x: kr.x + 0.6, y: yStart + shiftY, width: max(1, kr.w - 1.2), height: max(4, kbH - shiftY))
+            let topCol = litCol != nil ? Color.lerp(Color(hex: 0xCFCDC7), litCol!, t: 0.86) : Color(hex: 0xCFCDC7)
+            let midCol = litCol != nil ? Color.lerp(Color(hex: 0xE8E6E0), litCol!, t: 0.52) : Color(hex: 0xECEAE4)
+            let botCol = litCol != nil ? Color.lerp(Color(hex: 0xDAD8D2), litCol!, t: 0.30) : Color(hex: 0xDCDAD3)
+            ctx.fill(Path(roundedRect: rect, cornerRadius: 3.0), with: .linearGradient(Gradient(colors: [topCol, midCol, botCol]), startPoint: CGPoint(x: rect.midX, y: rect.minY), endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
+            if p % 12 == 0 && kr.w >= 11 {
+                ctx.draw(Text(GmInstruments.noteName(p)).font(.system(size: min(10.5, max(7.5, kr.w * 0.40)), weight: .semibold)).foregroundColor(litCol != nil ? Color(hex: 0x151820) : Color(hex: 0x6B707B)), at: CGPoint(x: rect.midX, y: yStart + kbH - 9))
+            }
+        }
+
+        let blackH = kbH * 0.62
         for p in lo...hi where GmInstruments.isBlackKey(p) {
             guard let kr = keyRects[p] else { continue }
             let litCol = activeColors[p]
             let press: CGFloat = (litCol != nil) ? 1.0 : 0.0
             let shiftY = press * 2.8
-
-            let tl = projectWaterfallKey(x: kr.x, dyBelowStrike: shiftY, width: width, strikeY: yStart, kDepth: kDepth, yawShift: yawShift)
-            let tr = projectWaterfallKey(x: kr.x + kr.w, dyBelowStrike: shiftY, width: width, strikeY: yStart, kDepth: kDepth, yawShift: yawShift)
-            let br = projectWaterfallKey(x: kr.x + kr.w, dyBelowStrike: blackH + shiftY * 0.4, width: width, strikeY: yStart, kDepth: kDepth, yawShift: yawShift)
-            let bl = projectWaterfallKey(x: kr.x, dyBelowStrike: blackH + shiftY * 0.4, width: width, strikeY: yStart, kDepth: kDepth, yawShift: yawShift)
-
-            var topPoly = Path()
-            topPoly.move(to: tl); topPoly.addLine(to: tr); topPoly.addLine(to: br); topPoly.addLine(to: bl); topPoly.closeSubpath()
-
+            ctx.fill(Path(roundedRect: CGRect(x: kr.x + 1.2, y: yStart + 2 + shiftY, width: kr.w, height: blackH + 2.5 - shiftY), cornerRadius: 3.0), with: .color(.black.opacity(0.45)))
+            let rect = CGRect(x: kr.x, y: yStart + shiftY, width: kr.w, height: blackH - shiftY * 0.4)
             let cTop = litCol != nil ? Color.lerp(Color(hex: 0x282C36), Color(hex: 0xF3F1EC), t: 0.72) : Color(hex: 0x2A2F3A)
             let cMid = litCol != nil ? Color.lerp(Color(hex: 0x161921), litCol!, t: 0.85) : Color(hex: 0x151820)
             let cBot = litCol != nil ? Color.lerp(Color(hex: 0x0D0F14), litCol!, t: 0.65) : Color(hex: 0x0C0E13)
-
-            ctx.fill(topPoly, with: .linearGradient(Gradient(colors: [cTop, cMid, cBot]), startPoint: CGPoint(x: (tl.x + tr.x) * 0.5, y: tl.y), endPoint: CGPoint(x: (bl.x + br.x) * 0.5, y: bl.y)))
-
-            if blkFrontH > 0 {
-                let bh = max(2.0, blkFrontH - press * 2.5)
-                var front = Path()
-                front.move(to: bl); front.addLine(to: br)
-                front.addLine(to: CGPoint(x: br.x, y: br.y + bh))
-                front.addLine(to: CGPoint(x: bl.x, y: bl.y + bh))
-                front.closeSubpath()
-                ctx.fill(front, with: .color(litCol != nil ? litCol!.opacity(0.75) : Color(hex: 0x07090D)))
-            }
+            ctx.fill(Path(roundedRect: rect, cornerRadius: 3.0), with: .linearGradient(Gradient(colors: [cTop, cMid, cBot]), startPoint: CGPoint(x: rect.midX, y: rect.minY), endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
         }
     }
 
-    // MARK: - HORIZONTAL 2D/3D DAW MODE (Accurate Perspective Alignment!)
+    // MARK: - HORIZONTAL 2D/3D DAW MODE (100% Collinear Left 3D Keyboard + Flowing Notes!)
     private func drawHorizontal(ctx: inout GraphicsContext, size: CGSize, wallSec: Double) {
         let now = engine.positionSec
         let usableH = max(80, size.height - bottomInset)
         let kbW: CGFloat = min(76, size.width * 0.14)
-        let rollW = max(80, size.width - kbW)
         let (lo, hi) = keyRange()
         let keyRects = buildHorizontalKeyRects(height: usableH, lo: lo, hi: hi)
         let lookahead = max(1.0, engine.lookaheadSec)
-        let cam = cameraParams(span: usableH, wallSec: wallSec)
+        let is3D = (engine.view3D != .flat2D)
+        let camH = Camera3DHorizontal.build(
+            width: size.width, usableH: usableH, playheadX: kbW,
+            view3D: engine.view3D, wallSec: wallSec, freeYaw: engine.freeYaw, freePitch: engine.freePitch
+        )
 
-        // Subtle perspective horizontal octave lines
+        // Subtle perspective horizontal octave lines (100% collinear with left keyboard!)
         for p in lo...hi where p % 12 == 0 {
             if let kr = keyRects[p] {
                 var gp = Path()
-                gp.move(to: projectHorizontal(y: kr.y + kr.h, z: 0.0, kbW: kbW, rollW: rollW, usableH: usableH, kDepth: cam.kDepth, yawShift: cam.yawShift))
-                gp.addLine(to: projectHorizontal(y: kr.y + kr.h, z: 1.0, kbW: kbW, rollW: rollW, usableH: usableH, kDepth: cam.kDepth, yawShift: cam.yawShift))
-                ctx.stroke(gp, with: .color(.white.opacity(0.06)), lineWidth: 0.8)
+                gp.move(to: camH.project(yAtStrike: kr.y + kr.h, xElevPx: 0, z: 0.0))
+                gp.addLine(to: camH.project(yAtStrike: kr.y + kr.h, xElevPx: 0, z: 1.0))
+                ctx.stroke(gp, with: .color(.white.opacity(0.065)), lineWidth: 0.8)
             }
         }
 
@@ -718,31 +924,10 @@ struct PianoRollCanvasView: View {
                 let zTail = CGFloat(min(1.0, (n.endSec - now) / lookahead))
                 if zTail <= zHead + 0.001 { continue }
 
-                let pTL = projectHorizontal(y: kr.y + 0.8, z: zHead, kbW: kbW, rollW: rollW, usableH: usableH, kDepth: cam.kDepth, yawShift: cam.yawShift)
-                let pBL = projectHorizontal(y: kr.y + kr.h - 0.8, z: zHead, kbW: kbW, rollW: rollW, usableH: usableH, kDepth: cam.kDepth, yawShift: cam.yawShift)
-                let pTR = projectHorizontal(y: kr.y + 0.8, z: zTail, kbW: kbW, rollW: rollW, usableH: usableH, kDepth: cam.kDepth, yawShift: cam.yawShift)
-                let pBR = projectHorizontal(y: kr.y + kr.h - 0.8, z: zTail, kbW: kbW, rollW: rollW, usableH: usableH, kDepth: cam.kDepth, yawShift: cam.yawShift)
-
-                if engine.noteBarStyle == .kimiMeteor || engine.noteBarStyle == .meteor {
-                    let pHead = CGPoint(x: (pTL.x + pBL.x) * 0.5, y: (pTL.y + pBL.y) * 0.5)
-                    let pTail = CGPoint(x: (pTR.x + pBR.x) * 0.5, y: (pTR.y + pBR.y) * 0.5)
-                    let hh = max(1.4, abs(pBL.y - pTL.y) * 0.42)
-                    var needle = Path()
-                    needle.move(to: CGPoint(x: pHead.x, y: pHead.y - hh))
-                    needle.addLine(to: pTail)
-                    needle.addLine(to: CGPoint(x: pHead.x, y: pHead.y + hh))
-                    needle.closeSubpath()
-                    ctx.fill(needle, with: .linearGradient(Gradient(colors: [.white, col.opacity(0.82), .clear]), startPoint: pHead, endPoint: pTail))
-                    let r = max(2.2, hh * 1.1)
-                    if engine.enableGlow {
-                        ctx.fill(Path(ellipseIn: CGRect(x: pHead.x - r * 2.2, y: pHead.y - r * 2.2, width: r * 4.4, height: r * 4.4)), with: .color(col.opacity(0.38)))
-                    }
-                    ctx.fill(Path(ellipseIn: CGRect(x: pHead.x - r * 0.7, y: pHead.y - r * 0.7, width: r * 1.4, height: r * 1.4)), with: .color(.white))
-                } else {
-                    var quad = Path(); quad.move(to: pTL); quad.addLine(to: pTR); quad.addLine(to: pBR); quad.addLine(to: pBL); quad.closeSubpath()
-                    ctx.fill(quad, with: .color(col.opacity(isPlayingNow ? 0.96 : 0.84)))
-                    ctx.stroke(quad, with: .color(.white.opacity(0.25)), lineWidth: 0.7)
-                }
+                drawHorizontalNote(
+                    ctx: &ctx, y: kr.y, h: kr.h, zHead: zHead, zTail: zTail,
+                    camH: camH, is3D: is3D, col: col, isPlayingNow: isPlayingNow
+                )
             }
         }
 
@@ -761,42 +946,201 @@ struct PianoRollCanvasView: View {
         var ph = Path(); ph.move(to: CGPoint(x: kbW, y: 0)); ph.addLine(to: CGPoint(x: kbW, y: usableH))
         ctx.stroke(ph, with: .color(LuminaColors.accentChampagne.opacity(0.75)), lineWidth: 2)
 
-        // 3D Perspective-Aligned Left Vertical Piano Keyboard
-        drawLeftPianoKeyboard3D(
-            ctx: &ctx, kbW: kbW, rollW: rollW, usableH: usableH,
-            lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors,
-            kDepth: cam.kDepth, yawShift: cam.yawShift
-        )
+        // Exact 3D/2D Left Vertical Piano Keyboard
+        if is3D {
+            drawLeftPianoKeyboard3D(
+                ctx: &ctx, kbW: kbW, usableH: usableH, camH: camH,
+                lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors
+            )
+        } else {
+            drawLeftPianoKeyboard2D(
+                ctx: &ctx, kbW: kbW, usableH: usableH,
+                lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors
+            )
+        }
     }
 
+    private func drawHorizontalNote(
+        ctx: inout GraphicsContext,
+        y: CGFloat, h: CGFloat, zHead: CGFloat, zTail: CGFloat,
+        camH: Camera3DHorizontal, is3D: Bool, col: Color, isPlayingNow: Bool
+    ) {
+        let y0 = y + 0.8
+        let y1 = y + h - 0.8
+        let cy = (y0 + y1) * 0.5
+
+        let pTL = camH.project(yAtStrike: y0, xElevPx: 0, z: zHead)
+        let pBL = camH.project(yAtStrike: y1, xElevPx: 0, z: zHead)
+        let pTR = camH.project(yAtStrike: y0, xElevPx: 0, z: zTail)
+        let pBR = camH.project(yAtStrike: y1, xElevPx: 0, z: zTail)
+
+        if engine.noteBarStyle == .kimiMeteor || engine.noteBarStyle == .meteor {
+            let pHead = camH.project(yAtStrike: cy, xElevPx: 0, z: zHead)
+            let pTail = camH.project(yAtStrike: cy, xElevPx: 0, z: zTail)
+            let hh = max(1.4, abs(pBL.y - pTL.y) * 0.42)
+            var needle = Path()
+            needle.move(to: CGPoint(x: pHead.x, y: pHead.y - hh))
+            needle.addLine(to: pTail)
+            needle.addLine(to: CGPoint(x: pHead.x, y: pHead.y + hh))
+            needle.closeSubpath()
+            ctx.fill(needle, with: .linearGradient(Gradient(colors: [.white, col.opacity(0.82), .clear]), startPoint: pHead, endPoint: pTail))
+            let r = max(2.2, hh * 1.1)
+            if engine.enableGlow {
+                ctx.fill(Path(ellipseIn: CGRect(x: pHead.x - r * 2.2, y: pHead.y - r * 2.2, width: r * 4.4, height: r * 4.4)), with: .color(col.opacity(0.38)))
+            }
+            ctx.fill(Path(ellipseIn: CGRect(x: pHead.x - r * 0.7, y: pHead.y - r * 0.7, width: r * 1.4, height: r * 1.4)), with: .color(.white))
+        } else if !is3D {
+            var quad = Path(); quad.move(to: pTL); quad.addLine(to: pTR); quad.addLine(to: pBR); quad.addLine(to: pBL); quad.closeSubpath()
+            ctx.fill(quad, with: .color(col.opacity(isPlayingNow ? 0.96 : 0.84)))
+            ctx.stroke(quad, with: .color(.white.opacity(0.25)), lineWidth: 0.7)
+        } else {
+            let elev: CGFloat = (engine.view3D == .cockpit3D) ? 10.0 : 7.0
+            let tTL = camH.project(yAtStrike: y0, xElevPx: elev, z: zHead)
+            let tBL = camH.project(yAtStrike: y1, xElevPx: elev, z: zHead)
+            let tTR = camH.project(yAtStrike: y0, xElevPx: elev, z: zTail)
+            let tBR = camH.project(yAtStrike: y1, xElevPx: elev, z: zTail)
+
+            if cy < camH.vy {
+                var side = Path(); side.move(to: pBL); side.addLine(to: tBL); side.addLine(to: tBR); side.addLine(to: pBR); side.closeSubpath()
+                ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45)))
+            } else {
+                var side = Path(); side.move(to: pTL); side.addLine(to: tTL); side.addLine(to: tTR); side.addLine(to: pTR); side.closeSubpath()
+                ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45)))
+            }
+
+            var front = Path(); front.move(to: tTL); front.addLine(to: tBL); front.addLine(to: pBL); front.addLine(to: pTL); front.closeSubpath()
+            ctx.fill(front, with: .color(Color.lerp(col, Color(hex: 0x0C0E14), t: 0.30)))
+
+            var topFace = Path(); topFace.move(to: tTL); topFace.addLine(to: tTR); topFace.addLine(to: tBR); topFace.addLine(to: tBL); topFace.closeSubpath()
+            ctx.fill(topFace, with: .linearGradient(Gradient(colors: [Color.lerp(col, .white, t: isPlayingNow ? 0.38 : 0.14), col.opacity(0.78)]), startPoint: tTL, endPoint: tTR))
+            ctx.stroke(topFace, with: .color(.white.opacity(isPlayingNow ? 0.75 : 0.25)), lineWidth: 0.75)
+        }
+    }
+
+    // MARK: - 1:1 3D Left Vertical Piano Keyboard (Exact Android drawLeftPianoKeyboard3D)
     private func drawLeftPianoKeyboard3D(
         ctx: inout GraphicsContext,
-        kbW: CGFloat, rollW: CGFloat, usableH: CGFloat,
-        lo: Int, hi: Int, keyRects: [Int: (y: CGFloat, h: CGFloat)],
-        activeColors: [Int: Color], kDepth: CGFloat, yawShift: CGFloat
+        kbW: CGFloat, usableH: CGFloat, camH: Camera3DHorizontal,
+        lo: Int, hi: Int, keyRects: [Int: (y: CGFloat, h: CGFloat)], activeColors: [Int: Color]
+    ) {
+        let frontLipW = min(22.0, max(10.0, kbW * 0.22))
+        let topDepthW = kbW - frontLipW
+        let maxWhiteTravel = frontLipW * 0.52
+        let maxBlackTravel = frontLipW * 0.44
+
+        ctx.fill(
+            Path(CGRect(x: 0, y: 0, width: kbW, height: usableH)),
+            with: .linearGradient(Gradient(colors: [Color(hex: 0x141822), Color(hex: 0x090B10)]), startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: kbW, y: 0))
+        )
+        ctx.fill(Path(CGRect(x: kbW - 3.2, y: 0, width: 3.2, height: usableH)), with: .color(Color(hex: 0x3A1E24)))
+
+        // 1. White Keys
+        for p in lo...hi where !GmInstruments.isBlackKey(p) {
+            guard let kr = keyRects[p] else { continue }
+            let litCol = activeColors[p]
+            let press: CGFloat = (litCol != nil) ? 1.0 : 0.0
+            let glowCol = litCol ?? LuminaColors.accentChampagne
+            let travel = press * maxWhiteTravel
+
+            let byT = kr.y + 0.5
+            let byB = kr.y + kr.h - 0.5
+
+            let pBackT = camH.projectKeyPoint(yAtStrike: byT, xElevPx: -travel * 0.15, dxLeft: 3.0)
+            let pBackB = camH.projectKeyPoint(yAtStrike: byB, xElevPx: -travel * 0.15, dxLeft: 3.0)
+            let pFrontTopT = camH.projectKeyPoint(yAtStrike: byT, xElevPx: -travel, dxLeft: topDepthW)
+            let pFrontTopB = camH.projectKeyPoint(yAtStrike: byB, xElevPx: -travel, dxLeft: topDepthW)
+            let pFrontEdgeT = CGPoint(x: 0, y: pFrontTopT.y)
+            let pFrontEdgeB = CGPoint(x: 0, y: pFrontTopB.y)
+
+            var topPoly = Path()
+            topPoly.move(to: pBackT); topPoly.addLine(to: pBackB); topPoly.addLine(to: pFrontTopB); topPoly.addLine(to: pFrontTopT); topPoly.closeSubpath()
+
+            let startCol = Color.lerp(Color(hex: 0xC8C6C0), glowCol.opacity(0.92), t: Double(press) * 0.82)
+            let midCol = Color.lerp(Color(hex: 0xE7E5DF), Color.lerp(glowCol, Color(hex: 0xF2F0EA), t: 0.35), t: Double(press) * 0.72)
+            let endCol = Color.lerp(Color(hex: 0xDDDAD3), Color.lerp(glowCol, Color(hex: 0xE6E3DC), t: 0.45), t: Double(press) * 0.65)
+            ctx.fill(topPoly, with: .linearGradient(Gradient(colors: [endCol, midCol, startCol]), startPoint: pFrontTopT, endPoint: pBackT))
+            ctx.stroke(topPoly, with: .color(.white.opacity(0.22 * (1.0 - Double(press) * 0.4))), lineWidth: 0.7)
+
+            var lipPoly = Path()
+            lipPoly.move(to: pFrontTopT); lipPoly.addLine(to: pFrontTopB); lipPoly.addLine(to: pFrontEdgeB); lipPoly.addLine(to: pFrontEdgeT); lipPoly.closeSubpath()
+            let lipTop = Color.lerp(Color(hex: 0xB5B2AA), glowCol.opacity(0.78), t: Double(press) * 0.70)
+            let lipBot = Color.lerp(Color(hex: 0x8E8B84), Color.lerp(glowCol, Color(hex: 0x282C36), t: 0.55), t: Double(press) * 0.70)
+            ctx.fill(lipPoly, with: .linearGradient(Gradient(colors: [lipBot, lipTop]), startPoint: pFrontEdgeT, endPoint: pFrontTopT))
+
+            if p % 12 == 0 && kr.h >= 9 {
+                ctx.draw(Text(GmInstruments.noteName(p)).font(.system(size: min(9.5, kr.h * 0.72), weight: .bold)).foregroundColor(press > 0.3 ? Color(hex: 0x151820) : Color(hex: 0x5D6472)), at: CGPoint(x: (pFrontTopT.x + pBackT.x) * 0.52, y: (pFrontTopT.y + pFrontTopB.y) * 0.5))
+            }
+        }
+
+        // 2. Raised 3D Black Keys (sorted farthest-from-camH.vy first)
+        let blackDepthDx = topDepthW * 0.62
+        let blackBaseElev = min(15.0, max(6.0, frontLipW * 0.62))
+        let blackKeys = (lo...hi).filter { GmInstruments.isBlackKey($0) }.sorted { a, b in
+            let ya = keyRects[a].map { $0.y + $0.h * 0.5 } ?? 0
+            let yb = keyRects[b].map { $0.y + $0.h * 0.5 } ?? 0
+            return abs(ya - camH.vy) > abs(yb - camH.vy)
+        }
+
+        for p in blackKeys {
+            guard let kr = keyRects[p] else { continue }
+            let litCol = activeColors[p]
+            let press: CGFloat = (litCol != nil) ? 1.0 : 0.0
+            let glowCol = litCol ?? LuminaColors.accentChampagne
+            let elev = max(2.0, blackBaseElev - press * maxBlackTravel)
+
+            let byT = kr.y
+            let byB = kr.y + kr.h
+            let topInset = kr.h * 0.12
+            let tyT = byT + topInset
+            let tyB = byB - topInset
+
+            let baseBT = camH.projectKeyPoint(yAtStrike: byT, xElevPx: 0, dxLeft: 3.0)
+            let baseBB = camH.projectKeyPoint(yAtStrike: byB, xElevPx: 0, dxLeft: 3.0)
+            let baseFT = camH.projectKeyPoint(yAtStrike: byT, xElevPx: 0, dxLeft: blackDepthDx)
+            let baseFB = camH.projectKeyPoint(yAtStrike: byB, xElevPx: 0, dxLeft: blackDepthDx)
+
+            let topBT = camH.projectKeyPoint(yAtStrike: tyT, xElevPx: elev * 0.35, dxLeft: 3.0)
+            let topBB = camH.projectKeyPoint(yAtStrike: tyB, xElevPx: elev * 0.35, dxLeft: 3.0)
+            let topFT = camH.projectKeyPoint(yAtStrike: tyT, xElevPx: elev, dxLeft: blackDepthDx)
+            let topFB = camH.projectKeyPoint(yAtStrike: tyB, xElevPx: elev, dxLeft: blackDepthDx)
+
+            var topWall = Path(); topWall.move(to: baseBT); topWall.addLine(to: topBT); topWall.addLine(to: topFT); topWall.addLine(to: baseFT); topWall.closeSubpath()
+            ctx.fill(topWall, with: .color(Color.lerp(Color(hex: 0x1F232C), glowCol.opacity(0.65), t: Double(press) * 0.55)))
+
+            var botWall = Path(); botWall.move(to: baseBB); botWall.addLine(to: topBB); botWall.addLine(to: topFB); botWall.addLine(to: baseFB); botWall.closeSubpath()
+            ctx.fill(botWall, with: .color(Color.lerp(Color(hex: 0x12151C), glowCol.opacity(0.50), t: Double(press) * 0.55)))
+
+            var nose = Path(); nose.move(to: topFT); nose.addLine(to: topFB); nose.addLine(to: baseFB); nose.addLine(to: baseFT); nose.closeSubpath()
+            ctx.fill(nose, with: .linearGradient(Gradient(colors: [
+                Color.lerp(Color(hex: 0x0D0F14), Color.lerp(glowCol, Color(hex: 0x14171F), t: 0.45), t: Double(press) * 0.72),
+                Color.lerp(Color(hex: 0x2B303C), glowCol, t: Double(press) * 0.72)
+            ]), startPoint: baseFT, endPoint: topFT))
+
+            var topFace = Path(); topFace.move(to: topBT); topFace.addLine(to: topBB); topFace.addLine(to: topFB); topFace.addLine(to: topFT); topFace.closeSubpath()
+            let topGrad = (press > 0.05)
+                ? Gradient(colors: [Color.lerp(Color(hex: 0x161921), glowCol, t: 0.88), Color.lerp(Color(hex: 0x282C36), Color(hex: 0xF3F1EC), t: 0.85)])
+                : Gradient(colors: [Color(hex: 0x11141B), Color(hex: 0x181C24), Color(hex: 0x2E3340)])
+            ctx.fill(topFace, with: .linearGradient(topGrad, startPoint: topFT, endPoint: topBT))
+
+            var specEdge = Path(); specEdge.move(to: topFT); specEdge.addLine(to: topFB)
+            ctx.stroke(specEdge, with: .color(.white.opacity(0.24 + Double(press) * 0.32)), lineWidth: 0.8)
+        }
+    }
+
+    private func drawLeftPianoKeyboard2D(
+        ctx: inout GraphicsContext,
+        kbW: CGFloat, usableH: CGFloat,
+        lo: Int, hi: Int, keyRects: [Int: (y: CGFloat, h: CGFloat)], activeColors: [Int: Color]
     ) {
         ctx.fill(Path(CGRect(x: 0, y: 0, width: kbW, height: usableH)), with: .color(Color(hex: 0x0B0D13)))
-
         for p in lo...hi {
             guard let kr = keyRects[p] else { continue }
             let isBlk = GmInstruments.isBlackKey(p)
             let lit = activeColors[p]
-            let keyLen = isBlk ? kbW * 0.64 : kbW - 2
-
-            let tr = projectHorizontalKey(y: kr.y + 0.4, dxLeftOfStrike: 0, kbW: kbW, rollW: rollW, usableH: usableH, kDepth: kDepth, yawShift: yawShift)
-            let br = projectHorizontalKey(y: kr.y + kr.h - 0.4, dxLeftOfStrike: 0, kbW: kbW, rollW: rollW, usableH: usableH, kDepth: kDepth, yawShift: yawShift)
-            let bl = projectHorizontalKey(y: kr.y + kr.h - 0.4, dxLeftOfStrike: keyLen, kbW: kbW, rollW: rollW, usableH: usableH, kDepth: kDepth, yawShift: yawShift)
-            let tl = projectHorizontalKey(y: kr.y + 0.4, dxLeftOfStrike: keyLen, kbW: kbW, rollW: rollW, usableH: usableH, kDepth: kDepth, yawShift: yawShift)
-
-            var poly = Path(); poly.move(to: tl); poly.addLine(to: tr); poly.addLine(to: br); poly.addLine(to: bl); poly.closeSubpath()
-            let fill = lit ?? (isBlk ? Color(hex: 0x1A1E28) : Color(hex: 0xE6E4DE))
-            ctx.fill(poly, with: .color(fill))
-
+            let rect = CGRect(x: 0, y: kr.y + 0.4, width: isBlk ? kbW * 0.64 : kbW - 1, height: max(2, kr.h - 0.8))
+            ctx.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(lit ?? (isBlk ? Color(hex: 0x1A1E28) : Color(hex: 0xE6E4DE))))
             if p % 12 == 0 && kr.h >= 8.5 {
-                let lbl = Text(GmInstruments.noteName(p))
-                    .font(.system(size: min(9, kr.h * 0.72), weight: .bold))
-                    .foregroundColor(Color(hex: 0x4A4E58))
-                ctx.draw(lbl, at: CGPoint(x: kbW - 14, y: (tr.y + br.y) * 0.5))
+                ctx.draw(Text(GmInstruments.noteName(p)).font(.system(size: min(9, kr.h * 0.72), weight: .bold)).foregroundColor(Color(hex: 0x4A4E58)), at: CGPoint(x: kbW - 14, y: rect.midY))
             }
         }
     }
