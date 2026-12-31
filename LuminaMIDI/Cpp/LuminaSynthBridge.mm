@@ -25,14 +25,13 @@
     return self;
 }
 
-- (void)initWithSampleRate:(float)sampleRate {
+- (void)configureSampleRate:(float)sampleRate {
     _synth->setSampleRate(sampleRate);
 }
 
 - (int)loadSoundFontAtPath:(NSString *)filePath {
     int fd = open([filePath fileSystemRepresentation], O_RDONLY);
     if (fd < 0) return -1;
-    // loadFromFd takes ownership of fd and closes it after mmap
     return _synth->loadFromFd(fd);
 }
 
@@ -64,23 +63,23 @@
     _synth->allNotesOff(immediate);
 }
 
-- (void)noteOnChannel:(int)ch key:(int)key velocity:(int)vel {
+- (void)triggerNoteOnCh:(int)ch key:(int)key velocity:(int)vel {
     _synth->noteOn(ch, key, vel);
 }
 
-- (void)noteOffChannel:(int)ch key:(int)key {
+- (void)triggerNoteOffCh:(int)ch key:(int)key {
     _synth->noteOff(ch, key);
 }
 
-- (void)controlChangeChannel:(int)ch cc:(int)cc value:(int)value {
+- (void)sendControlChangeCh:(int)ch cc:(int)cc value:(int)value {
     _synth->controlChange(ch, cc, value);
 }
 
-- (void)programChangeChannel:(int)ch bank:(int)bank program:(int)program {
+- (void)sendProgramChangeCh:(int)ch bank:(int)bank program:(int)program {
     _synth->setProgram(ch, bank, program);
 }
 
-- (void)pitchBendChannel:(int)ch value14:(int)value14 {
+- (void)sendPitchBendCh:(int)ch value14:(int)value14 {
     _synth->pitchBend(ch, value14);
 }
 
