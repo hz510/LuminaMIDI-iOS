@@ -28,7 +28,7 @@ struct ContentView: View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
             let isWide = (hSizeClass == .regular) || isLandscape
-            let dockReserve: CGFloat = isLandscape ? 94 : 106
+            let dockReserve: CGFloat = isLandscape ? 114 : 116
             let sidePad: CGFloat = isWide ? 14 : 10
 
             ZStack {
