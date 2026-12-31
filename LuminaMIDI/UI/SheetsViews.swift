@@ -143,7 +143,8 @@ struct SoundFontSheetView: View {
                             }
                         }
                         .onDelete { idxs in
-                            for i in idxs { engine.removeSoundFont(engine.soundFonts[i]) }
+                            let toRemove = idxs.compactMap { engine.soundFonts.indices.contains($0) ? engine.soundFonts[$0] : nil }
+                            for sf in toRemove { engine.removeSoundFont(sf) }
                         }
                     }
                 }

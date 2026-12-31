@@ -7,13 +7,10 @@ struct PianoRollCanvasView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                // 1. Theme Background
                 (engine.themeMode == .dark
                     ? LinearGradient(colors: [Color(red: 0.03, green: 0.04, blue: 0.08), Color(red: 0.06, green: 0.07, blue: 0.14)], startPoint: .top, endPoint: .bottom)
                     : LinearGradient(colors: [Color(white: 0.98), Color(white: 0.93)], startPoint: .top, endPoint: .bottom))
-                .ignoresSafeArea()
 
-                // 2. Custom Uncropped Background Image with Scale / Pan / Opacity / Blur
                 if let bg = engine.backgroundImage {
                     Image(uiImage: bg)
                         .resizable()
@@ -24,16 +21,15 @@ struct PianoRollCanvasView: View {
                         .opacity(engine.bgOpacity)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                        .ignoresSafeArea()
                 }
 
-                // 3. Real-Time 2D/3D Waterfall & Kimi Meteor Canvas
                 TimelineView(.animation) { _ in
                     Canvas { ctx, size in
+                        guard size.width > 10 && size.height > 10 else { return }
                         let now = engine.positionSec
                         let isLandscape = size.width > size.height
-                        let kbHeight: CGFloat = engine.showKeyboard ? min(isLandscape ? 115 : 135, size.height * (isLandscape ? 0.22 : 0.16)) : 0
-                        let rollH = max(100, size.height - kbHeight)
+                        let kbHeight: CGFloat = engine.showKeyboard ? min(isLandscape ? 88 : 108, size.height * (isLandscape ? 0.22 : 0.16)) : 0
+                        let rollH = max(80, size.height - kbHeight)
                         let lowKey = 21, highKey = 108
                         let whiteCount = 52
                         let whiteW = size.width / CGFloat(whiteCount)
@@ -53,7 +49,6 @@ struct PianoRollCanvasView: View {
                             return CGPoint(x: px, y: py)
                         }
 
-                        // Subtle octave grid lines
                         let gridColor = engine.themeMode == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06)
                         var wIdxGrid = 0
                         for p in lowKey...highKey where !isBlack(p) {
@@ -69,7 +64,6 @@ struct PianoRollCanvasView: View {
 
                         var activeKeyColors: [Int: Color] = [:]
 
-                        // Draw Falling Notes (safely skip out-of-range pitches < 21 or > 108)
                         if let song = engine.song {
                             let winEnd = now + lookahead
                             for n in song.notes {
@@ -109,14 +103,6 @@ struct PianoRollCanvasView: View {
                                     ctx.fill(Path(ellipseIn: glowRect), with: .color(col.opacity(isActive ? 0.55 : 0.25)))
                                     let coreRect = CGRect(x: headCenter.x - r * 0.65, y: headCenter.y - r * 0.65, width: r * 1.3, height: r * 1.3)
                                     ctx.fill(Path(ellipseIn: coreRect), with: .color(.white))
-                                    if isActive {
-                                        for s in 0..<4 {
-                                            let ang = Double(s) * 1.57 + now * 8.0
-                                            let sx = headCenter.x + CGFloat(cos(ang)) * r * 2.2
-                                            let sy = headCenter.y - abs(CGFloat(sin(ang))) * r * 2.2
-                                            ctx.fill(Path(ellipseIn: CGRect(x: sx - 1.5, y: sy - 1.5, width: 3, height: 3)), with: .color(.white.opacity(0.9)))
-                                        }
-                                    }
                                 case .classic:
                                     ctx.fill(quad, with: .color(col.opacity(0.90)))
                                     ctx.stroke(quad, with: .color(.white.opacity(0.25)), lineWidth: 0.8)
@@ -136,7 +122,6 @@ struct PianoRollCanvasView: View {
                             }
                         }
 
-                        // Impact Glow Bar & 88-Key Piano Keyboard
                         if engine.showKeyboard {
                             let barRect = CGRect(x: 0, y: rollH - 2, width: size.width, height: 3)
                             ctx.fill(Path(barRect), with: .color(.cyan.opacity(0.45)))

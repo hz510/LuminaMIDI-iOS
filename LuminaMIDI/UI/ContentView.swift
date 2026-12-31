@@ -24,49 +24,54 @@ struct ContentView: View {
             let isLandscape = geo.size.width > geo.size.height
             let isWide = (hSizeClass == .regular) || isLandscape
 
-            ZStack {
-                // Full-screen Waterfall Piano Roll (tap empty area to toggle HUD)
-                PianoRollCanvasView()
-                    .onTapGesture(count: 2) {
-                        withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
+            VStack(spacing: 0) {
+                // 1. Top Control Bar (never overlaps notes)
+                if showControls {
+                    topBar(isWide: isWide)
+                        .padding(.horizontal, isWide ? 14 : 8)
+                        .padding(.vertical, isLandscape ? 4 : 6)
+                        .background(engine.themeMode == .dark ? Color(red: 0.05, green: 0.06, blue: 0.11) : Color(white: 0.94))
+                }
+
+                // 2. Main Piano Roll & Visual Overlays Stage (Piano keyboard sits cleanly above bottom bar!)
+                ZStack {
+                    PianoRollCanvasView()
+                        .onTapGesture(count: 2) {
+                            withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
+                        }
+
+                    VStack(spacing: 6) {
+                        if engine.showStaff {
+                            StaffNotationView()
+                                .padding(.horizontal, isWide ? 20 : 8)
+                                .padding(.top, 6)
+                        }
+                        if engine.showVirtualInstruments {
+                            VirtualInstrumentsView()
+                                .padding(.horizontal, isWide ? 20 : 8)
+                        }
+                        Spacer()
+                        LyricsOverlayView()
+                        if engine.showSpectrum {
+                            SpectrumVisualizerView()
+                                .padding(.horizontal, isWide ? 24 : 10)
+                                .padding(.bottom, engine.showKeyboard ? (isLandscape ? 92 : 112) : 8)
+                        }
                     }
+                    .allowsHitTesting(false)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // Floating Adaptive HUD (iPad Landscape / Portrait & iPhone Landscape / Portrait)
-                VStack(spacing: isLandscape ? 6 : 10) {
-                    if showControls {
-                        topBar(isWide: isWide)
-                            .padding(.horizontal, isWide ? 18 : 10)
-                            .padding(.top, isLandscape ? 6 : 4)
-                    }
-
-                    if engine.showStaff {
-                        StaffNotationView()
-                            .padding(.horizontal, isWide ? 24 : 10)
-                    }
-
-                    if engine.showVirtualInstruments {
-                        VirtualInstrumentsView()
-                            .padding(.horizontal, isWide ? 24 : 10)
-                    }
-
-                    Spacer()
-
-                    LyricsOverlayView()
-
-                    if engine.showSpectrum {
-                        SpectrumVisualizerView()
-                            .padding(.horizontal, isWide ? 28 : 12)
-                    }
-
-                    if showControls {
-                        bottomTransportBar(isWide: isWide)
-                            .padding(.horizontal, isWide ? 18 : 10)
-                            .padding(.bottom, isLandscape ? 6 : 8)
-                    }
+                // 3. Docked Bottom Transport Bar (NEVER covers the 88-key piano keyboard!)
+                if showControls {
+                    bottomTransportBar(isWide: isWide)
+                        .padding(.horizontal, isWide ? 16 : 10)
+                        .padding(.vertical, isLandscape ? 4 : 6)
+                        .background(engine.themeMode == .dark ? Color(red: 0.05, green: 0.06, blue: 0.11) : Color(white: 0.94))
                 }
             }
+            .background(engine.themeMode == .dark ? Color(red: 0.04, green: 0.05, blue: 0.09) : Color(white: 0.95))
         }
-        // SINGLE unified fileImporter with .item so .mid, .sf2, .mp3, .wav, .flac, .lrc are ALWAYS selectable on iPad & iPhone!
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [.item],
@@ -88,35 +93,23 @@ struct ContentView: View {
             case .mixer:
                 MixerSheetView(onPickAudio: {
                     activeSheet = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        openPicker(.audio)
-                    }
-                })
-                .environmentObject(engine)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openPicker(.audio) }
+                }).environmentObject(engine)
             case .soundFont:
                 SoundFontSheetView(onImportSf2: {
                     activeSheet = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        openPicker(.sf2)
-                    }
-                })
-                .environmentObject(engine)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openPicker(.sf2) }
+                }).environmentObject(engine)
             case .playlist:
                 PlaylistSheetView(onImportMidi: {
                     activeSheet = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        openPicker(.midi)
-                    }
-                })
-                .environmentObject(engine)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openPicker(.midi) }
+                }).environmentObject(engine)
             case .settings:
                 SettingsSheetView(onImportLyrics: {
                     activeSheet = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        openPicker(.lrc)
-                    }
-                })
-                .environmentObject(engine)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openPicker(.lrc) }
+                }).environmentObject(engine)
             }
         }
     }
@@ -129,7 +122,7 @@ struct ContentView: View {
     @ViewBuilder
     private func topBar(isWide: Bool) -> some View {
         HStack(spacing: isWide ? 10 : 6) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(engine.song?.title ?? engine.audioTrackName ?? "LuminaMIDI ProMax")
                     .font(isWide ? .headline : .subheadline.bold())
                     .foregroundColor(.primary)
@@ -140,52 +133,43 @@ struct ContentView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: isWide ? 8 : 5) {
-                    Button { openPicker(.midi) } label: { Label("MIDI", systemImage: "music.note") }.buttonStyle(.bordered)
-                    Button { activeSheet = .soundFont } label: { Label("SF2", systemImage: "waveform") }.buttonStyle(.bordered)
-                    Button { activeSheet = .mixer } label: { Label("调音台", systemImage: "slider.vertical.3") }.buttonStyle(.borderedProminent)
-                    Button { activeSheet = .playlist } label: { Image(systemName: "list.bullet") }.buttonStyle(.bordered)
-                    Button { activeSheet = .settings } label: { Image(systemName: "gearshape.fill") }.buttonStyle(.bordered)
-                }
-                .font(.caption)
+            HStack(spacing: isWide ? 8 : 5) {
+                Button { openPicker(.midi) } label: { Label("MIDI", systemImage: "music.note") }.buttonStyle(.bordered)
+                Button { activeSheet = .soundFont } label: { Label("SF2", systemImage: "waveform") }.buttonStyle(.bordered)
+                Button { activeSheet = .mixer } label: { Label("调音台", systemImage: "slider.vertical.3") }.buttonStyle(.borderedProminent)
+                Button { activeSheet = .playlist } label: { Image(systemName: "list.bullet") }.buttonStyle(.bordered)
+                Button { activeSheet = .settings } label: { Image(systemName: "gearshape.fill") }.buttonStyle(.bordered)
             }
-            .fixedSize(horizontal: true, vertical: false)
+            .font(.caption)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
     @ViewBuilder
     private func bottomTransportBar(isWide: Bool) -> some View {
-        VStack(spacing: 6) {
+        HStack(spacing: 12) {
+            Button { engine.seek(to: max(0, engine.positionSec - 5)) } label: {
+                Image(systemName: "gobackward.5").font(.title3)
+            }
+            Button { engine.togglePlayPause() } label: {
+                Image(systemName: engine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: isWide ? 34 : 30))
+            }
+            Button { engine.seek(to: min(engine.durationSec, engine.positionSec + 5)) } label: {
+                Image(systemName: "goforward.5").font(.title3)
+            }
+            Text(formatTime(engine.positionSec))
+                .font(.caption.monospacedDigit())
+                .foregroundColor(.secondary)
+                .frame(width: 40, alignment: .trailing)
             Slider(value: Binding(
-                get: { engine.positionSec },
+                get: { min(max(0.0, engine.positionSec), max(1.0, engine.durationSec)) },
                 set: { engine.seek(to: $0) }
             ), in: 0...max(1.0, engine.durationSec))
-
-            HStack {
-                Text(formatTime(engine.positionSec)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
-                Spacer()
-                Button { engine.seek(to: max(0, engine.positionSec - 5)) } label: {
-                    Image(systemName: "gobackward.5").font(.title3)
-                }
-                Button { engine.togglePlayPause() } label: {
-                    Image(systemName: engine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: isWide ? 40 : 34))
-                }
-                .padding(.horizontal, 12)
-                Button { engine.seek(to: min(engine.durationSec, engine.positionSec + 5)) } label: {
-                    Image(systemName: "goforward.5").font(.title3)
-                }
-                Spacer()
-                Text(formatTime(engine.durationSec)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
-            }
+            Text(formatTime(engine.durationSec))
+                .font(.caption.monospacedDigit())
+                .foregroundColor(.secondary)
+                .frame(width: 40, alignment: .leading)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func formatTime(_ s: Double) -> String {

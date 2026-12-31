@@ -94,40 +94,50 @@ enum MidiParser {
         let bytes = [UInt8](data)
         guard bytes.count >= 14,
               bytes[0] == 0x4D, bytes[1] == 0x54, bytes[2] == 0x68, bytes[3] == 0x64 else {
-            throw NSError(domain: "MidiParser", code: 1, userInfo: [NSLocalizedDescriptionKey: "无效的 MIDI 文件头"])
+            throw NSError(domain: "MidiParser", code: 1, userInfo: [NSLocalizedDescriptionKey: "无效的 MIDI 文件头 (非 MThd)"])
         }
 
-        func readU16(_ p: Int) -> Int { (Int(bytes[p]) << 8) | Int(bytes[p + 1]) }
+        func readU16(_ p: Int) -> Int {
+            guard p >= 0 && p + 1 < bytes.count else { return 0 }
+            return (Int(bytes[p]) << 8) | Int(bytes[p + 1])
+        }
         func readU32(_ p: Int) -> Int {
-            (Int(bytes[p]) << 24) | (Int(bytes[p + 1]) << 16) | (Int(bytes[p + 2]) << 8) | Int(bytes[p + 3])
+            guard p >= 0 && p + 3 < bytes.count else { return 0 }
+            return (Int(bytes[p]) << 24) | (Int(bytes[p + 1]) << 16) | (Int(bytes[p + 2]) << 8) | Int(bytes[p + 3])
         }
         func readVlq(_ start: Int, _ end: Int) -> (Int64, Int) {
             var p = start
             var v: Int64 = 0
-            while p < end {
-                let b = bytes[p]; p += 1
-                v = (v << 7) | Int64(b & 0x7F)
+            var count = 0
+            while p < end && count < 8 {
+                let b = bytes[p]; p += 1; count += 1
+                v = (v &<< 7) | Int64(b & 0x7F)
                 if (b & 0x80) == 0 { break }
             }
-            return (v, p)
+            return (max(0, v), p)
         }
 
-        let hdrLen = readU32(4)
-        let numTracks = readU16(10)
+        let hdrLen = max(6, readU32(4))
+        let numTracks = max(1, readU16(10))
         let division = readU16(12)
         let ppqn = (division & 0x8000) == 0 ? max(1, division) : 480
-        var pos = 8 + hdrLen
+        var pos = min(bytes.count, 8 + hdrLen)
 
         struct RawEv { let tick: Int64; let status: Int; let d1: Int; let d2: Int }
         var rawTempos: [(Int64, Int)] = []
         var rawTracks: [(String, [RawEv])] = []
 
         for _ in 0..<numTracks {
-            guard pos + 8 <= bytes.count,
-                  bytes[pos] == 0x4D, bytes[pos + 1] == 0x54, bytes[pos + 2] == 0x72, bytes[pos + 3] == 0x6B else { break }
+            // Skip any non-MTrk padding bytes safely
+            while pos + 8 <= bytes.count &&
+                  !(bytes[pos] == 0x4D && bytes[pos + 1] == 0x54 && bytes[pos + 2] == 0x72 && bytes[pos + 3] == 0x6B) {
+                pos += 1
+            }
+            guard pos + 8 <= bytes.count else { break }
             let trkLen = readU32(pos + 4)
             pos += 8
-            let end = min(bytes.count, pos + trkLen)
+            let safeTrkLen = max(0, min(trkLen, bytes.count - pos))
+            let end = pos + safeTrkLen
             var tick: Int64 = 0
             var running = 0
             var trkName = ""
@@ -136,7 +146,8 @@ enum MidiParser {
             while pos < end {
                 let (delta, p1) = readVlq(pos, end)
                 pos = p1
-                tick += delta
+                tick &+= delta
+                if tick < 0 { tick = 0 }
                 if pos >= end { break }
                 let b = Int(bytes[pos])
                 if b == 0xFF {
@@ -145,7 +156,8 @@ enum MidiParser {
                     let meta = Int(bytes[pos]); pos += 1
                     let (len, p2) = readVlq(pos, end)
                     pos = p2
-                    let mEnd = min(end, pos + Int(len))
+                    let safeLen = Int(min(max(0, len), Int64(max(0, end - pos))))
+                    let mEnd = pos + safeLen
                     if meta == 0x03 && mEnd > pos && trkName.isEmpty {
                         trkName = String(bytes: bytes[pos..<mEnd], encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     } else if meta == 0x51 && mEnd - pos >= 3 {
@@ -157,20 +169,26 @@ enum MidiParser {
                 } else if b == 0xF0 || b == 0xF7 {
                     pos += 1
                     let (len, p2) = readVlq(pos, end)
-                    pos = min(end, p2 + Int(len))
+                    let safeLen = Int(min(max(0, len), Int64(max(0, end - p2))))
+                    pos = p2 + safeLen
                     running = 0
                 } else {
                     let st: Int
                     if (b & 0x80) != 0 { st = b; running = b; pos += 1 } else { st = running }
                     let kind = st & 0xF0
-                    if kind < 0x80 { pos += 1; continue }
+                    if kind < 0x80 || kind >= 0xF0 {
+                        if (b & 0x80) == 0 { pos += 1 }
+                        continue
+                    }
                     if kind == 0xC0 || kind == 0xD0 {
                         if pos >= end { break }
-                        let d1 = Int(bytes[pos]); pos += 1
+                        let d1 = Int(bytes[pos]) & 0x7F; pos += 1
                         evs.append(RawEv(tick: tick, status: st, d1: d1, d2: 0))
                     } else {
                         if pos + 1 >= end { break }
-                        let d1 = Int(bytes[pos]); let d2 = Int(bytes[pos + 1]); pos += 2
+                        let d1 = Int(bytes[pos]) & 0x7F
+                        let d2 = Int(bytes[pos + 1]) & 0x7F
+                        pos += 2
                         evs.append(RawEv(tick: tick, status: st, d1: d1, d2: d2))
                     }
                 }
@@ -179,6 +197,7 @@ enum MidiParser {
             rawTracks.append((trkName, evs))
         }
 
+        // Build tempoMap safely — NEVER allow tempoMap to remain empty when tick 0 has a Set-Tempo event!
         rawTempos.sort { $0.0 < $1.0 }
         var tempoMap: [(tick: Int64, sec: Double, us: Int)] = []
         if rawTempos.isEmpty || rawTempos[0].0 > 0 {
@@ -186,18 +205,29 @@ enum MidiParser {
         }
         for (tTick, us) in rawTempos {
             if let last = tempoMap.last {
-                let sec = last.sec + Double(tTick - last.tick) * Double(last.us) / (Double(ppqn) * 1_000_000.0)
-                tempoMap.append((tTick, sec, us))
+                let sec = last.sec + Double(max(0, tTick - last.tick)) * Double(last.us) / (Double(ppqn) * 1_000_000.0)
+                if tTick == last.tick {
+                    tempoMap[tempoMap.count - 1] = (tTick, sec, us)
+                } else {
+                    tempoMap.append((tTick, sec, us))
+                }
+            } else {
+                tempoMap.append((tTick, 0.0, us))
             }
         }
+        if tempoMap.isEmpty {
+            tempoMap.append((0, 0.0, 500_000))
+        }
+
         func tickToSec(_ tick: Int64) -> Double {
+            guard !tempoMap.isEmpty else { return 0.0 }
             var lo = 0, hi = tempoMap.count - 1
             while lo < hi {
                 let mid = (lo + hi + 1) >> 1
                 if tempoMap[mid].tick <= tick { lo = mid } else { hi = mid - 1 }
             }
             let tp = tempoMap[lo]
-            return tp.sec + Double(tick - tp.tick) * Double(tp.us) / (Double(ppqn) * 1_000_000.0)
+            return max(0.0, tp.sec + Double(tick - tp.tick) * Double(tp.us) / (Double(ppqn) * 1_000_000.0))
         }
 
         var tracks: [MidiTrackInfo] = []
@@ -224,7 +254,7 @@ enum MidiParser {
                 color: trackPalette[tIdx % trackPalette.count]
             ))
 
-            var active: [Int: (Double, Int)] = [:]
+            var active: [Int: (Double, Int, Int, Bool)] = [:]
             for ev in evs {
                 let sec = tickToSec(ev.tick)
                 if sec > maxSec { maxSec = sec }
@@ -235,20 +265,20 @@ enum MidiParser {
                 case 0x90:
                     if ev.d2 > 0 {
                         if let prev = active.removeValue(forKey: key) {
-                            allNotes.append(MidiNote(startSec: prev.0, endSec: max(prev.0 + 0.03, sec), pitch: ev.d1, velocity: prev.1, trackIndex: tIdx, isPercussion: evPerc))
+                            allNotes.append(MidiNote(startSec: prev.0, endSec: max(prev.0 + 0.03, sec), pitch: prev.2, velocity: prev.1, trackIndex: tIdx, isPercussion: prev.3))
                             allEvents.append(MidiEvent(timeSec: sec, trackIndex: tIdx, virtualChannel: vCh, isPercussion: evPerc, type: .noteOff, data1: ev.d1, data2: 0))
                         }
-                        active[key] = (sec, ev.d2)
+                        active[key] = (sec, ev.d2, ev.d1, evPerc)
                         allEvents.append(MidiEvent(timeSec: sec, trackIndex: tIdx, virtualChannel: vCh, isPercussion: evPerc, type: .noteOn, data1: ev.d1, data2: ev.d2))
                     } else {
                         if let prev = active.removeValue(forKey: key) {
-                            allNotes.append(MidiNote(startSec: prev.0, endSec: max(prev.0 + 0.03, sec), pitch: ev.d1, velocity: prev.1, trackIndex: tIdx, isPercussion: evPerc))
+                            allNotes.append(MidiNote(startSec: prev.0, endSec: max(prev.0 + 0.03, sec), pitch: prev.2, velocity: prev.1, trackIndex: tIdx, isPercussion: prev.3))
                         }
                         allEvents.append(MidiEvent(timeSec: sec, trackIndex: tIdx, virtualChannel: vCh, isPercussion: evPerc, type: .noteOff, data1: ev.d1, data2: 0))
                     }
                 case 0x80:
                     if let prev = active.removeValue(forKey: key) {
-                        allNotes.append(MidiNote(startSec: prev.0, endSec: max(prev.0 + 0.03, sec), pitch: ev.d1, velocity: prev.1, trackIndex: tIdx, isPercussion: evPerc))
+                        allNotes.append(MidiNote(startSec: prev.0, endSec: max(prev.0 + 0.03, sec), pitch: prev.2, velocity: prev.1, trackIndex: tIdx, isPercussion: prev.3))
                     }
                     allEvents.append(MidiEvent(timeSec: sec, trackIndex: tIdx, virtualChannel: vCh, isPercussion: evPerc, type: .noteOff, data1: ev.d1, data2: ev.d2))
                 case 0xB0:
@@ -261,11 +291,15 @@ enum MidiParser {
                 default: break
                 }
             }
+            // Flush any dangling unclosed notes safely
+            for (_, prev) in active {
+                allNotes.append(MidiNote(startSec: prev.0, endSec: max(prev.0 + 0.1, maxSec), pitch: prev.2, velocity: prev.1, trackIndex: tIdx, isPercussion: prev.3))
+            }
         }
 
         allEvents.sort { $0.timeSec < $1.timeSec }
         allNotes.sort { $0.startSec < $1.startSec }
-        let bpm = 60_000_000.0 / Double(tempoMap.first?.us ?? 500_000)
-        return MidiSong(title: title, durationSec: maxSec + 1.0, initialBpm: bpm, tracks: tracks, events: allEvents, notes: allNotes)
+        let bpm = 60_000_000.0 / Double(max(1, tempoMap.first?.us ?? 500_000))
+        return MidiSong(title: title, durationSec: max(1.0, maxSec + 1.0), initialBpm: bpm, tracks: tracks, events: allEvents, notes: allNotes)
     }
 }
