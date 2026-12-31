@@ -8,7 +8,6 @@ struct StagePanelContainer: View {
         let panelH: CGFloat = (engine.stagePanelTab == .staff) ? 248 : 230
 
         VStack(spacing: 4) {
-            // Tab Bar + Collapse Button
             HStack(spacing: 6) {
                 ForEach(tabs) { tab in
                     let sel = (engine.stagePanelTab == tab)
@@ -34,7 +33,6 @@ struct StagePanelContainer: View {
             .padding(.horizontal, 10)
             .padding(.top, 8)
 
-            // Active Stage Content
             Group {
                 switch engine.stagePanelTab {
                 case .staff:
@@ -76,81 +74,81 @@ struct StaffNotationStageView: View {
             .padding(.horizontal, 6)
 
             Canvas { ctx, size in
-                guard size.width > 40 && size.height > 60 else { return }
-                let now = engine.positionSec
-                let lineGap = min(9.5, size.height / 18.0)
-                let trebleCenterY = size.height * 0.30
-                let bassCenterY = size.height * 0.73
-                let lineCol = Color.white.opacity(0.24)
+                drawStaff(ctx: &ctx, size: size)
+            }
+        }
+    }
 
-                // Draw 5 Treble & 5 Bass lines
-                for i in -2...2 {
-                    let yT = trebleCenterY + CGFloat(i) * lineGap
-                    let yB = bassCenterY + CGFloat(i) * lineGap
-                    var p1 = Path(); p1.move(to: CGPoint(x: 10, y: yT)); p1.addLine(to: CGPoint(x: size.width - 10, y: yT))
-                    var p2 = Path(); p2.move(to: CGPoint(x: 10, y: yB)); p2.addLine(to: CGPoint(x: size.width - 10, y: yB))
-                    ctx.stroke(p1, with: .color(lineCol), lineWidth: 0.9)
-                    ctx.stroke(p2, with: .color(lineCol), lineWidth: 0.9)
-                }
+    private func drawStaff(ctx: inout GraphicsContext, size: CGSize) {
+        guard size.width > 40 && size.height > 60 else { return }
+        let now = engine.positionSec
+        let lineGap = min(9.5, size.height / 18.0)
+        let trebleCenterY = size.height * 0.30
+        let bassCenterY = size.height * 0.73
+        let lineCol = Color.white.opacity(0.24)
 
-                // Clef glyphs
-                ctx.draw(Text("𝄞").font(.system(size: lineGap * 5.2)).foregroundColor(LuminaColors.accentChampagne.opacity(0.85)), at: CGPoint(x: 24, y: trebleCenterY + 2))
-                ctx.draw(Text("𝄢").font(.system(size: lineGap * 3.8)).foregroundColor(LuminaColors.accentPrimary.opacity(0.85)), at: CGPoint(x: 24, y: bassCenterY + 1))
+        for i in -2...2 {
+            let yT = trebleCenterY + CGFloat(i) * lineGap
+            let yB = bassCenterY + CGFloat(i) * lineGap
+            var p1 = Path(); p1.move(to: CGPoint(x: 10, y: yT)); p1.addLine(to: CGPoint(x: size.width - 10, y: yT))
+            var p2 = Path(); p2.move(to: CGPoint(x: 10, y: yB)); p2.addLine(to: CGPoint(x: size.width - 10, y: yB))
+            ctx.stroke(p1, with: .color(lineCol), lineWidth: 0.9)
+            ctx.stroke(p2, with: .color(lineCol), lineWidth: 0.9)
+        }
 
-                // Playhead line
-                let playX: CGFloat = max(56.0, size.width * 0.20)
-                var ph = Path()
-                ph.move(to: CGPoint(x: playX, y: 6))
-                ph.addLine(to: CGPoint(x: playX, y: size.height - 6))
-                ctx.stroke(ph, with: .color(LuminaColors.accentChampagne.opacity(0.75)), lineWidth: 1.6)
+        ctx.draw(Text("𝄞").font(.system(size: lineGap * 5.2)).foregroundColor(LuminaColors.accentChampagne.opacity(0.85)), at: CGPoint(x: 24, y: trebleCenterY + 2))
+        ctx.draw(Text("𝄢").font(.system(size: lineGap * 3.8)).foregroundColor(LuminaColors.accentPrimary.opacity(0.85)), at: CGPoint(x: 24, y: bassCenterY + 1))
 
-                if let song = engine.song {
-                    let windowSec: Double = 5.5
-                    let usableW: CGFloat = max(1.0, size.width - playX - 16.0)
-                    let pxPerSec: CGFloat = usableW / CGFloat(windowSec)
-                    let sharpMap = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
-                    let isAcc = [false, true, false, true, false, false, true, false, true, false, true, false]
+        let playX: CGFloat = max(56.0, size.width * 0.20)
+        var ph = Path()
+        ph.move(to: CGPoint(x: playX, y: 6))
+        ph.addLine(to: CGPoint(x: playX, y: size.height - 6))
+        ctx.stroke(ph, with: .color(LuminaColors.accentChampagne.opacity(0.75)), lineWidth: 1.6)
 
-                    for n in song.notes {
-                        if n.startSec > now + windowSec { break }
-                        if n.endSec < now - 0.8 || n.isPercussion { continue }
-                        if engine.tracks.indices.contains(n.trackIndex), !engine.tracks[n.trackIndex].visible { continue }
+        guard let song = engine.song else { return }
+        let windowSec: Double = 5.5
+        let usableW: CGFloat = max(1.0, size.width - playX - 16.0)
+        let pxPerSec: CGFloat = usableW / CGFloat(windowSec)
+        let sharpMap = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
+        let isAcc = [false, true, false, true, false, false, true, false, true, false, true, false]
 
-                        let nx = playX + CGFloat(n.startSec - now) * pxPerSec
-                        if nx < 44 || nx > size.width - 8 { continue }
-                        let oct = (n.pitch / 12) - 1
-                        let pc = ((n.pitch % 12) + 12) % 12
-                        let diatonic = oct * 7 + sharpMap[pc]
+        for n in song.notes {
+            if n.startSec > now + windowSec { break }
+            if n.endSec < now - 0.8 || n.isPercussion { continue }
+            if engine.tracks.indices.contains(n.trackIndex), !engine.tracks[n.trackIndex].visible { continue }
 
-                        let isTreble = n.pitch >= 60
-                        let refStep = isTreble ? 34 : 22
-                        let refY = isTreble ? trebleCenterY : bassCenterY
-                        let ny = refY - CGFloat(diatonic - refStep) * (lineGap * 0.5)
-                        let cy = max(8, min(size.height - 8, ny))
+            let nx = playX + CGFloat(n.startSec - now) * pxPerSec
+            if nx < 44 || nx > size.width - 8 { continue }
+            let oct = (n.pitch / 12) - 1
+            let pc = ((n.pitch % 12) + 12) % 12
+            let diatonic = oct * 7 + sharpMap[pc]
 
-                        let isPlaying = (n.startSec <= now && n.endSec >= now)
-                        let col = engine.tracks.indices.contains(n.trackIndex) ? engine.tracks[n.trackIndex].color : LuminaColors.accentPrimary
+            let isTreble = n.pitch >= 60
+            let refStep = isTreble ? 34 : 22
+            let refY = isTreble ? trebleCenterY : bassCenterY
+            let ny = refY - CGFloat(diatonic - refStep) * (lineGap * 0.5)
+            let cy = max(8, min(size.height - 8, ny))
 
-                        if n.pitch == 60 {
-                            var led = Path(); led.move(to: CGPoint(x: nx - 8, y: cy)); led.addLine(to: CGPoint(x: nx + 8, y: cy))
-                            ctx.stroke(led, with: .color(.white.opacity(0.45)), lineWidth: 1)
-                        }
+            let isPlaying = (n.startSec <= now && n.endSec >= now)
+            let col = engine.tracks.indices.contains(n.trackIndex) ? engine.tracks[n.trackIndex].color : LuminaColors.accentPrimary
 
-                        let rx: CGFloat = isPlaying ? 5.4 : 4.6
-                        let ry: CGFloat = isPlaying ? 4.0 : 3.4
-                        ctx.fill(Path(ellipseIn: CGRect(x: nx - rx, y: cy - ry, width: rx * 2, height: ry * 2)), with: .color(isPlaying ? .white : col))
-                        var stem = Path()
-                        let stemUp = diatonic < refStep
-                        let sx = stemUp ? nx + rx - 0.6 : nx - rx + 0.6
-                        stem.move(to: CGPoint(x: sx, y: cy))
-                        stem.addLine(to: CGPoint(x: sx, y: cy + (stemUp ? -lineGap * 2.8 : lineGap * 2.8)))
-                        ctx.stroke(stem, with: .color((isPlaying ? Color.white : col).opacity(0.85)), lineWidth: 1.1)
+            if n.pitch == 60 {
+                var led = Path(); led.move(to: CGPoint(x: nx - 8, y: cy)); led.addLine(to: CGPoint(x: nx + 8, y: cy))
+                ctx.stroke(led, with: .color(.white.opacity(0.45)), lineWidth: 1)
+            }
 
-                        if isAcc[pc] {
-                            ctx.draw(Text("♯").font(.system(size: 10, weight: .bold)).foregroundColor(col), at: CGPoint(x: nx - 9, y: cy))
-                        }
-                    }
-                }
+            let rx: CGFloat = isPlaying ? 5.4 : 4.6
+            let ry: CGFloat = isPlaying ? 4.0 : 3.4
+            ctx.fill(Path(ellipseIn: CGRect(x: nx - rx, y: cy - ry, width: rx * 2, height: ry * 2)), with: .color(isPlaying ? .white : col))
+            var stem = Path()
+            let stemUp = diatonic < refStep
+            let sx = stemUp ? nx + rx - 0.6 : nx - rx + 0.6
+            stem.move(to: CGPoint(x: sx, y: cy))
+            stem.addLine(to: CGPoint(x: sx, y: cy + (stemUp ? -lineGap * 2.8 : lineGap * 2.8)))
+            ctx.stroke(stem, with: .color((isPlaying ? Color.white : col).opacity(0.85)), lineWidth: 1.1)
+
+            if isAcc[pc] {
+                ctx.draw(Text("♯").font(.system(size: 10, weight: .bold)).foregroundColor(col), at: CGPoint(x: nx - 9, y: cy))
             }
         }
     }
@@ -162,6 +160,7 @@ struct VirtualFretboardStageView: View {
     let isBass: Bool
     @State private var manualHit: (string: Int, fret: Int, time: Date)? = nil
 
+    private let frets = 16
     private var openPitches: [Int] {
         isBass ? [43, 38, 33, 28] : [64, 59, 55, 50, 45, 40]
     }
@@ -186,8 +185,6 @@ struct VirtualFretboardStageView: View {
     }
 
     var body: some View {
-        let frets = 16
-        let strings = openPitches.count
         let activeNotes = computeActiveNotes()
         let badge = activeNotes.prefix(4).map { GmInstruments.noteName($0.pitch) }.joined(separator: " · ")
 
@@ -205,96 +202,106 @@ struct VirtualFretboardStageView: View {
 
             GeometryReader { geo in
                 Canvas { ctx, size in
-                    guard size.width > 40 && size.height > 40 else { return }
-                    let nutX: CGFloat = 28
-                    let boardW = size.width - nutX - 10
-                    let topY: CGFloat = 14
-                    let boardH = size.height - topY - 12
-                    let fretW = boardW / CGFloat(frets)
-                    let strGap = boardH / CGFloat(max(1, strings - 1))
-
-                    let boardRect = CGRect(x: nutX, y: topY - 6, width: boardW, height: boardH + 12)
-                    ctx.fill(
-                        Path(roundedRect: boardRect, cornerRadius: 8),
-                        with: .linearGradient(
-                            Gradient(colors: [Color(hex: 0x1D1917), Color(hex: 0x12141C)]),
-                            startPoint: CGPoint(x: nutX, y: topY),
-                            endPoint: CGPoint(x: nutX, y: topY + boardH)
-                        )
-                    )
-
-                    ctx.fill(Path(CGRect(x: nutX - 3, y: topY - 6, width: 4.5, height: boardH + 12)), with: .color(Color(hex: 0xE6DFD0)))
-
-                    let inlays: Set<Int> = [3, 5, 7, 9, 15]
-                    for f in 1...frets {
-                        let fx = nutX + CGFloat(f) * fretW
-                        var fp = Path(); fp.move(to: CGPoint(x: fx, y: topY - 5)); fp.addLine(to: CGPoint(x: fx, y: topY + boardH + 5))
-                        ctx.stroke(fp, with: .color(.white.opacity(0.22)), lineWidth: 1.4)
-
-                        let midX = fx - fretW * 0.5
-                        if inlays.contains(f) {
-                            ctx.fill(Path(ellipseIn: CGRect(x: midX - 3.5, y: topY + boardH * 0.5 - 3.5, width: 7, height: 7)), with: .color(.white.opacity(0.22)))
-                        } else if f == 12 {
-                            ctx.fill(Path(ellipseIn: CGRect(x: midX - 3.5, y: topY + boardH * 0.28 - 3.5, width: 7, height: 7)), with: .color(.white.opacity(0.26)))
-                            ctx.fill(Path(ellipseIn: CGRect(x: midX - 3.5, y: topY + boardH * 0.72 - 3.5, width: 7, height: 7)), with: .color(.white.opacity(0.26)))
-                        }
-                    }
-
-                    var activeHits: [(s: Int, f: Int, col: Color, name: String)] = []
-                    for n in activeNotes {
-                        var bestS = -1
-                        var bestF = 99
-                        for s in 0..<strings {
-                            let f = n.pitch - openPitches[s]
-                            if f >= 0 && f <= frets && f < bestF {
-                                bestF = f; bestS = s
-                            }
-                        }
-                        if bestS >= 0 {
-                            let col = engine.tracks.indices.contains(n.trackIndex) ? engine.tracks[n.trackIndex].color : LuminaColors.accentPrimary
-                            activeHits.append((bestS, bestF, col, GmInstruments.noteName(n.pitch)))
-                        }
-                    }
-                    if let mh = manualHit, Date().timeIntervalSince(mh.time) < 0.45 {
-                        activeHits.append((mh.string, mh.fret, LuminaColors.accentChampagne, GmInstruments.noteName(openPitches[mh.string] + mh.fret)))
-                    }
-
-                    let vibratingStrings = Set(activeHits.map { $0.s })
-
-                    for s in 0..<strings {
-                        let y = topY + CGFloat(s) * strGap
-                        let vib = vibratingStrings.contains(s)
-                        let thickness = CGFloat(isBass ? (1.8 + Double(s) * 0.65) : (0.9 + Double(s) * 0.35))
-                        var sp = Path(); sp.move(to: CGPoint(x: nutX, y: y)); sp.addLine(to: CGPoint(x: nutX + boardW, y: y))
-                        ctx.stroke(sp, with: .color(vib ? LuminaColors.accentChampagne.opacity(0.95) : Color(hex: 0xC8CDD6, alpha: 0.48)), lineWidth: vib ? thickness + 1.0 : thickness)
-                        ctx.draw(Text(stringLabels[s]).font(.system(size: 10, weight: .bold)).foregroundColor(LuminaColors.textSecondary), at: CGPoint(x: 12, y: y))
-                    }
-
-                    for h in activeHits {
-                        let cy = topY + CGFloat(h.s) * strGap
-                        let cx = (h.f == 0) ? (nutX - 1) : (nutX + (CGFloat(h.f) - 0.5) * fretW)
-                        ctx.fill(Path(ellipseIn: CGRect(x: cx - 12, y: cy - 12, width: 24, height: 24)), with: .color(h.col.opacity(0.32)))
-                        ctx.fill(Path(ellipseIn: CGRect(x: cx - 7.5, y: cy - 7.5, width: 15, height: 15)), with: .color(h.col))
-                        ctx.stroke(Path(ellipseIn: CGRect(x: cx - 7.5, y: cy - 7.5, width: 15, height: 15)), with: .color(.white.opacity(0.85)), lineWidth: 1.2)
-                        ctx.draw(Text("\(h.f)").font(.system(size: 8.5, weight: .bold)).foregroundColor(Color(hex: 0x10131B)), at: CGPoint(x: cx, y: cy))
-                    }
+                    drawFretboard(ctx: &ctx, size: size, activeNotes: activeNotes)
                 }
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onEnded { val in
-                            let nutX: CGFloat = 28
-                            let boardW = max(1, geo.size.width - nutX - 10)
-                            let topY: CGFloat = 14
-                            let boardH = max(1, geo.size.height - topY - 12)
-                            let strGap = boardH / CGFloat(max(1, strings - 1))
-                            let sIdx = max(0, min(strings - 1, Int(round((val.location.y - topY) / max(1, strGap)))))
-                            let fIdx = val.location.x < nutX ? 0 : max(1, min(frets, Int(ceil((val.location.x - nutX) / (boardW / CGFloat(frets))))))
-                            manualHit = (sIdx, fIdx, Date())
-                            engine.manualPluckNote(pitch: openPitches[sIdx] + fIdx, isBass: isBass)
+                            handleFretTap(location: val.location, size: geo.size)
                         }
                 )
             }
+        }
+    }
+
+    private func handleFretTap(location: CGPoint, size: CGSize) {
+        let strings = openPitches.count
+        let nutX: CGFloat = 28
+        let boardW = max(1, size.width - nutX - 10)
+        let topY: CGFloat = 14
+        let boardH = max(1, size.height - topY - 12)
+        let strGap = boardH / CGFloat(max(1, strings - 1))
+        let sIdx = max(0, min(strings - 1, Int(round((location.y - topY) / max(1, strGap)))))
+        let fIdx = location.x < nutX ? 0 : max(1, min(frets, Int(ceil((location.x - nutX) / (boardW / CGFloat(frets))))))
+        manualHit = (sIdx, fIdx, Date())
+        engine.manualPluckNote(pitch: openPitches[sIdx] + fIdx, isBass: isBass)
+    }
+
+    private func drawFretboard(ctx: inout GraphicsContext, size: CGSize, activeNotes: [MidiNote]) {
+        guard size.width > 40 && size.height > 40 else { return }
+        let strings = openPitches.count
+        let nutX: CGFloat = 28
+        let boardW = size.width - nutX - 10
+        let topY: CGFloat = 14
+        let boardH = size.height - topY - 12
+        let fretW = boardW / CGFloat(frets)
+        let strGap = boardH / CGFloat(max(1, strings - 1))
+
+        let boardRect = CGRect(x: nutX, y: topY - 6, width: boardW, height: boardH + 12)
+        ctx.fill(
+            Path(roundedRect: boardRect, cornerRadius: 8),
+            with: .linearGradient(
+                Gradient(colors: [Color(hex: 0x1D1917), Color(hex: 0x12141C)]),
+                startPoint: CGPoint(x: nutX, y: topY),
+                endPoint: CGPoint(x: nutX, y: topY + boardH)
+            )
+        )
+
+        ctx.fill(Path(CGRect(x: nutX - 3, y: topY - 6, width: 4.5, height: boardH + 12)), with: .color(Color(hex: 0xE6DFD0)))
+
+        let inlays: Set<Int> = [3, 5, 7, 9, 15]
+        for f in 1...frets {
+            let fx = nutX + CGFloat(f) * fretW
+            var fp = Path(); fp.move(to: CGPoint(x: fx, y: topY - 5)); fp.addLine(to: CGPoint(x: fx, y: topY + boardH + 5))
+            ctx.stroke(fp, with: .color(.white.opacity(0.22)), lineWidth: 1.4)
+
+            let midX = fx - fretW * 0.5
+            if inlays.contains(f) {
+                ctx.fill(Path(ellipseIn: CGRect(x: midX - 3.5, y: topY + boardH * 0.5 - 3.5, width: 7, height: 7)), with: .color(.white.opacity(0.22)))
+            } else if f == 12 {
+                ctx.fill(Path(ellipseIn: CGRect(x: midX - 3.5, y: topY + boardH * 0.28 - 3.5, width: 7, height: 7)), with: .color(.white.opacity(0.26)))
+                ctx.fill(Path(ellipseIn: CGRect(x: midX - 3.5, y: topY + boardH * 0.72 - 3.5, width: 7, height: 7)), with: .color(.white.opacity(0.26)))
+            }
+        }
+
+        var activeHits: [(s: Int, f: Int, col: Color)] = []
+        for n in activeNotes {
+            var bestS = -1
+            var bestF = 99
+            for s in 0..<strings {
+                let f = n.pitch - openPitches[s]
+                if f >= 0 && f <= frets && f < bestF {
+                    bestF = f; bestS = s
+                }
+            }
+            if bestS >= 0 {
+                let col = engine.tracks.indices.contains(n.trackIndex) ? engine.tracks[n.trackIndex].color : LuminaColors.accentPrimary
+                activeHits.append((bestS, bestF, col))
+            }
+        }
+        if let mh = manualHit, Date().timeIntervalSince(mh.time) < 0.45 {
+            activeHits.append((mh.string, mh.fret, LuminaColors.accentChampagne))
+        }
+
+        let vibratingStrings = Set(activeHits.map { $0.s })
+
+        for s in 0..<strings {
+            let y = topY + CGFloat(s) * strGap
+            let vib = vibratingStrings.contains(s)
+            let thickness = CGFloat(isBass ? (1.8 + Double(s) * 0.65) : (0.9 + Double(s) * 0.35))
+            var sp = Path(); sp.move(to: CGPoint(x: nutX, y: y)); sp.addLine(to: CGPoint(x: nutX + boardW, y: y))
+            ctx.stroke(sp, with: .color(vib ? LuminaColors.accentChampagne.opacity(0.95) : Color(hex: 0xC8CDD6, alpha: 0.48)), lineWidth: vib ? thickness + 1.0 : thickness)
+            ctx.draw(Text(stringLabels[s]).font(.system(size: 10, weight: .bold)).foregroundColor(LuminaColors.textSecondary), at: CGPoint(x: 12, y: y))
+        }
+
+        for h in activeHits {
+            let cy = topY + CGFloat(h.s) * strGap
+            let cx = (h.f == 0) ? (nutX - 1) : (nutX + (CGFloat(h.f) - 0.5) * fretW)
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - 12, y: cy - 12, width: 24, height: 24)), with: .color(h.col.opacity(0.32)))
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - 7.5, y: cy - 7.5, width: 15, height: 15)), with: .color(h.col))
+            ctx.stroke(Path(ellipseIn: CGRect(x: cx - 7.5, y: cy - 7.5, width: 15, height: 15)), with: .color(.white.opacity(0.85)), lineWidth: 1.2)
+            ctx.draw(Text("\(h.f)").font(.system(size: 8.5, weight: .bold)).foregroundColor(Color(hex: 0x10131B)), at: CGPoint(x: cx, y: cy))
         }
     }
 }
@@ -352,23 +359,27 @@ struct VirtualDrums3DStageView: View {
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onEnded { val in
-                                let w = max(1, geo.size.width)
-                                let h = max(1, geo.size.height)
-                                var bestIdx = 0
-                                var bestDist = CGFloat.greatestFiniteMagnitude
-                                for i in 0..<11 {
-                                    let dx = val.location.x - w * kitCentersX[i]
-                                    let dy = val.location.y - h * kitCentersY[i]
-                                    let d = dx * dx + dy * dy
-                                    if d < bestDist { bestDist = d; bestIdx = i }
-                                }
-                                manualHitTimes[bestIdx] = Date().timeIntervalSinceReferenceDate
-                                engine.manualDrumHit(pitch: pieceMidiNotes[bestIdx])
+                                handleDrumTap(location: val.location, size: geo.size)
                             }
                     )
                 }
             }
         }
+    }
+
+    private func handleDrumTap(location: CGPoint, size: CGSize) {
+        let w = max(1, size.width)
+        let h = max(1, size.height)
+        var bestIdx = 0
+        var bestDist = CGFloat.greatestFiniteMagnitude
+        for i in 0..<11 {
+            let dx = location.x - w * kitCentersX[i]
+            let dy = location.y - h * kitCentersY[i]
+            let d = dx * dx + dy * dy
+            if d < bestDist { bestDist = d; bestIdx = i }
+        }
+        manualHitTimes[bestIdx] = Date().timeIntervalSinceReferenceDate
+        engine.manualDrumHit(pitch: pieceMidiNotes[bestIdx])
     }
 
     private struct DrumFrameState {
