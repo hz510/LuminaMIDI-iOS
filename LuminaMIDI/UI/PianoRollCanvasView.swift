@@ -39,9 +39,7 @@ struct PianoRollCanvasView: View {
                         let whiteW = size.width / CGFloat(whiteCount)
                         let lookahead = max(1.5, engine.lookaheadSec)
 
-                        // Helper for 3D perspective projection
                         func project(x: CGFloat, yNorm: CGFloat) -> CGPoint {
-                            // yNorm: 0 at top (far), 1 at keyboard (near)
                             if !engine.enable3D {
                                 return CGPoint(x: x, y: yNorm * rollH)
                             }
@@ -69,15 +67,15 @@ struct PianoRollCanvasView: View {
                             wIdxGrid += 1
                         }
 
-                        // Track active notes for keyboard illumination
                         var activeKeyColors: [Int: Color] = [:]
 
-                        // Draw Falling Notes
+                        // Draw Falling Notes (safely skip out-of-range pitches < 21 or > 108)
                         if let song = engine.song {
                             let winEnd = now + lookahead
                             for n in song.notes {
                                 if n.startSec > winEnd { break }
                                 if n.endSec < now - 0.08 || n.isPercussion { continue }
+                                if n.pitch < lowKey || n.pitch > highKey { continue }
                                 if engine.tracks.indices.contains(n.trackIndex), !engine.tracks[n.trackIndex].visible { continue }
 
                                 let col = engine.tracks.indices.contains(n.trackIndex) ? engine.tracks[n.trackIndex].color : .cyan
@@ -103,7 +101,6 @@ struct PianoRollCanvasView: View {
 
                                 switch engine.noteStyle {
                                 case .kimiMeteor:
-                                    // Glowing meteor tail gradient + bright white-gold comet head
                                     let grad = Gradient(colors: [col.opacity(0.08), col.opacity(0.75), Color.white.opacity(0.95)])
                                     ctx.fill(quad, with: .linearGradient(grad, startPoint: pTL, endPoint: pBL))
                                     let headCenter = CGPoint(x: (pBL.x + pBR.x) * 0.5, y: pBL.y)
@@ -113,7 +110,6 @@ struct PianoRollCanvasView: View {
                                     let coreRect = CGRect(x: headCenter.x - r * 0.65, y: headCenter.y - r * 0.65, width: r * 1.3, height: r * 1.3)
                                     ctx.fill(Path(ellipseIn: coreRect), with: .color(.white))
                                     if isActive {
-                                        // Sparkle burst at impact line
                                         for s in 0..<4 {
                                             let ang = Double(s) * 1.57 + now * 8.0
                                             let sx = headCenter.x + CGFloat(cos(ang)) * r * 2.2
@@ -140,12 +136,11 @@ struct PianoRollCanvasView: View {
                             }
                         }
 
-                        // Impact Glow Bar
+                        // Impact Glow Bar & 88-Key Piano Keyboard
                         if engine.showKeyboard {
                             let barRect = CGRect(x: 0, y: rollH - 2, width: size.width, height: 3)
                             ctx.fill(Path(barRect), with: .color(.cyan.opacity(0.45)))
 
-                            // Draw 88-Key Piano Keyboard
                             var wIdx = 0
                             for p in lowKey...highKey where !isBlack(p) {
                                 let r = CGRect(x: CGFloat(wIdx) * whiteW, y: rollH, width: max(1, whiteW - 1), height: kbHeight)
@@ -181,10 +176,13 @@ struct PianoRollCanvasView: View {
         }
     }
 
-    private func isBlack(_ p: Int) -> Bool { [1, 3, 6, 8, 10].contains(p % 12) }
+    private func isBlack(_ p: Int) -> Bool { [1, 3, 6, 8, 10].contains(((p % 12) + 12) % 12) }
     private func keyX(pitch: Int, whiteW: CGFloat) -> CGFloat {
+        let clamped = max(21, min(108, pitch))
         var w = 0
-        for p in 21..<pitch where !isBlack(p) { w += 1 }
-        return isBlack(pitch) ? CGFloat(w) * whiteW - whiteW * 0.31 : CGFloat(w) * whiteW
+        if clamped > 21 {
+            for p in 21..<clamped where !isBlack(p) { w += 1 }
+        }
+        return isBlack(clamped) ? CGFloat(w) * whiteW - whiteW * 0.31 : CGFloat(w) * whiteW
     }
 }
