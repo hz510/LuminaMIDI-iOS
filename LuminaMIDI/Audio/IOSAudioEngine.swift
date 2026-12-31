@@ -408,7 +408,7 @@ final class IOSAudioEngine: ObservableObject {
         let key = ev.isPercussion ? ev.data1 : max(0, min(127, ev.data1 + transposeSemitones))
         switch ev.type {
         case .noteOn:
-            synth.triggerNoteOnCh(Int32(ev.virtualChannel), key: Int32(key), velocity: Int32(ev.data2))
+            synth.triggerNote(onCh: Int32(ev.virtualChannel), key: Int32(key), velocity: Int32(ev.data2))
         case .noteOff:
             synth.triggerNoteOffCh(Int32(ev.virtualChannel), key: Int32(key))
         case .controlChange:
@@ -420,7 +420,7 @@ final class IOSAudioEngine: ObservableObject {
         }
     }
 
-    func manualNoteOn(pitch: Int) { synth.triggerNoteOnCh(0, key: Int32(pitch), velocity: 108) }
+    func manualNoteOn(pitch: Int) { synth.triggerNote(onCh: 0, key: Int32(pitch), velocity: 108) }
     func manualNoteOff(pitch: Int) { synth.triggerNoteOffCh(0, key: Int32(pitch)) }
 
     // Playlist Persistence
