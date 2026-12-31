@@ -26,6 +26,9 @@ jobs:
           SRC_NAME=$(basename "$SRC_DIR")
           cd "$PROJ_ROOT"
 
+          # Auto-clean legacy flat Swift files if user overlaid v5 onto older repo
+          rm -f "$SRC_NAME/ContentView.swift" "$SRC_NAME/IOSAudioEngine.swift" "$SRC_NAME/MidiParser.swift" "$SRC_NAME/UI/OverlaysAndViews.swift"
+
           brew install xcodegen
 
           cat <<EOF > project.yml
@@ -74,18 +77,18 @@ jobs:
 
           if [ $BUILD_STATUS -ne 0 ]; then
             echo "=== 编译失败，关键报错行如下 ==="
-            grep -E "error:|fatal error:" build.log | tail -n 30 || tail -n 40 build.log
+            grep -E "error:|fatal error:" build.log | tail -n 35 || tail -n 45 build.log
             exit $BUILD_STATUS
           fi
 
           mkdir -p Payload
           cp -r build_out/LuminaMIDI.app Payload/
-          zip -r -y "$GITHUB_WORKSPACE/LuminaMIDI_ProMax_Unsigned.ipa" Payload
-          ls -lh "$GITHUB_WORKSPACE/LuminaMIDI_ProMax_Unsigned.ipa"
+          zip -r -y "$GITHUB_WORKSPACE/LuminaMIDI_ProMax_v5_Unsigned.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/LuminaMIDI_ProMax_v5_Unsigned.ipa"
 
       - name: Upload .ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LuminaMIDI-iOS-ProMax-IPA
-          path: LuminaMIDI_ProMax_Unsigned.ipa
+          name: LuminaMIDI-iOS-ProMax-v5-IPA
+          path: LuminaMIDI_ProMax_v5_Unsigned.ipa
           retention-days: 14
