@@ -47,6 +47,7 @@ jobs:
                   PRODUCT_BUNDLE_IDENTIFIER: com.luminamidi.ios
                   INFOPLIST_FILE: $SRC_NAME/Info.plist
                   GENERATE_INFOPLIST_FILE: NO
+                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
                   SWIFT_OBJC_BRIDGING_HEADER: $SRC_NAME/LuminaMIDI-Bridging-Header.h
                   CLANG_CXX_LANGUAGE_STANDARD: gnu++17
                   CLANG_CXX_LIBRARY: libc++
