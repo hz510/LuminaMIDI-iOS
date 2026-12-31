@@ -8,7 +8,7 @@ struct StagePanelContainer: View {
         let panelH: CGFloat = (engine.stagePanelTab == .staff) ? 248 : 230
 
         VStack(spacing: 4) {
-            // Tab Bar + Collapse Button (exact match to Image 1)
+            // Tab Bar + Collapse Button
             HStack(spacing: 6) {
                 ForEach(tabs) { tab in
                     let sel = (engine.stagePanelTab == tab)
@@ -98,15 +98,16 @@ struct StaffNotationStageView: View {
                 ctx.draw(Text("𝄢").font(.system(size: lineGap * 3.8)).foregroundColor(LuminaColors.accentPrimary.opacity(0.85)), at: CGPoint(x: 24, y: bassCenterY + 1))
 
                 // Playhead line
-                let playX = max(56, size.width * 0.20)
+                let playX: CGFloat = max(56.0, size.width * 0.20)
                 var ph = Path()
                 ph.move(to: CGPoint(x: playX, y: 6))
                 ph.addLine(to: CGPoint(x: playX, y: size.height - 6))
                 ctx.stroke(ph, with: .color(LuminaColors.accentChampagne.opacity(0.75)), lineWidth: 1.6)
 
                 if let song = engine.song {
-                    let windowSec = 5.5
-                    let pxPerSec = (size.width - playX - 16) / windowSec
+                    let windowSec: Double = 5.5
+                    let usableW: CGFloat = max(1.0, size.width - playX - 16.0)
+                    let pxPerSec: CGFloat = usableW / CGFloat(windowSec)
                     let sharpMap = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
                     let isAcc = [false, true, false, true, false, false, true, false, true, false, true, false]
 
@@ -119,10 +120,9 @@ struct StaffNotationStageView: View {
                         if nx < 44 || nx > size.width - 8 { continue }
                         let oct = (n.pitch / 12) - 1
                         let pc = ((n.pitch % 12) + 12) % 12
-                        let diatonic = oct * 7 + sharpMap[pc] // C4 = 28
+                        let diatonic = oct * 7 + sharpMap[pc]
 
                         let isTreble = n.pitch >= 60
-                        // Treble middle line B4 = 34; Bass middle line D3 = 22
                         let refStep = isTreble ? 34 : 22
                         let refY = isTreble ? trebleCenterY : bassCenterY
                         let ny = refY - CGFloat(diatonic - refStep) * (lineGap * 0.5)
@@ -131,13 +131,11 @@ struct StaffNotationStageView: View {
                         let isPlaying = (n.startSec <= now && n.endSec >= now)
                         let col = engine.tracks.indices.contains(n.trackIndex) ? engine.tracks[n.trackIndex].color : LuminaColors.accentPrimary
 
-                        // Middle C ledger line
                         if n.pitch == 60 {
                             var led = Path(); led.move(to: CGPoint(x: nx - 8, y: cy)); led.addLine(to: CGPoint(x: nx + 8, y: cy))
                             ctx.stroke(led, with: .color(.white.opacity(0.45)), lineWidth: 1)
                         }
 
-                        // Notehead + Stem
                         let rx: CGFloat = isPlaying ? 5.4 : 4.6
                         let ry: CGFloat = isPlaying ? 4.0 : 3.4
                         ctx.fill(Path(ellipseIn: CGRect(x: nx - rx, y: cy - ry, width: rx * 2, height: ry * 2)), with: .color(isPlaying ? .white : col))
@@ -165,21 +163,33 @@ struct VirtualFretboardStageView: View {
     @State private var manualHit: (string: Int, fret: Int, time: Date)? = nil
 
     private var openPitches: [Int] {
-        // High string at top (index 0) -> Low string at bottom
         isBass ? [43, 38, 33, 28] : [64, 59, 55, 50, 45, 40]
     }
     private var stringLabels: [String] {
         isBass ? ["G", "D", "A", "E"] : ["e", "B", "G", "D", "A", "E"]
     }
 
+    private func computeActiveNotes() -> [MidiNote] {
+        guard let song = engine.song else { return [] }
+        let now = engine.positionSec
+        let minP = isBass ? 28 : 40
+        let maxP = isBass ? 64 : 84
+        var result: [MidiNote] = []
+        for n in song.notes {
+            if n.startSec > now { break }
+            if n.endSec < now || n.isPercussion { continue }
+            if n.pitch < minP || n.pitch > maxP { continue }
+            if engine.tracks.indices.contains(n.trackIndex), !engine.tracks[n.trackIndex].visible { continue }
+            result.append(n)
+        }
+        return result
+    }
+
     var body: some View {
         let frets = 16
         let strings = openPitches.count
-        let now = engine.positionSec
-        let activeNotes = (engine.song?.notes.filter {
-            !$0.isPercussion && $0.startSec <= now && $0.endSec >= now &&
-            (!engine.tracks.indices.contains($0.trackIndex) || engine.tracks[$0.trackIndex].visible)
-        } ?? []).filter { isBass ? ($0.pitch >= 28 && $0.pitch <= 64) : ($0.pitch >= 40 && $0.pitch <= 84) }
+        let activeNotes = computeActiveNotes()
+        let badge = activeNotes.prefix(4).map { GmInstruments.noteName($0.pitch) }.joined(separator: " · ")
 
         VStack(spacing: 3) {
             HStack {
@@ -187,7 +197,6 @@ struct VirtualFretboardStageView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(LuminaColors.accentChampagne)
                 Spacer()
-                let badge = activeNotes.prefix(4).map { GmInstruments.noteName($0.pitch) }.joined(separator: " · ")
                 Text(badge.isEmpty ? "Standard Tuning" : badge)
                     .font(.system(size: 10.5))
                     .foregroundColor(LuminaColors.textSecondary)
@@ -204,7 +213,6 @@ struct VirtualFretboardStageView: View {
                     let fretW = boardW / CGFloat(frets)
                     let strGap = boardH / CGFloat(max(1, strings - 1))
 
-                    // Rosewood / Ebony fingerboard gradient
                     let boardRect = CGRect(x: nutX, y: topY - 6, width: boardW, height: boardH + 12)
                     ctx.fill(
                         Path(roundedRect: boardRect, cornerRadius: 8),
@@ -215,10 +223,8 @@ struct VirtualFretboardStageView: View {
                         )
                     )
 
-                    // Ivory Nut
                     ctx.fill(Path(CGRect(x: nutX - 3, y: topY - 6, width: 4.5, height: boardH + 12)), with: .color(Color(hex: 0xE6DFD0)))
 
-                    // Metallic Frets & Pearl Inlays
                     let inlays: Set<Int> = [3, 5, 7, 9, 15]
                     for f in 1...frets {
                         let fx = nutX + CGFloat(f) * fretW
@@ -234,7 +240,6 @@ struct VirtualFretboardStageView: View {
                         }
                     }
 
-                    // Solve best string & fret for active notes
                     var activeHits: [(s: Int, f: Int, col: Color, name: String)] = []
                     for n in activeNotes {
                         var bestS = -1
@@ -256,7 +261,6 @@ struct VirtualFretboardStageView: View {
 
                     let vibratingStrings = Set(activeHits.map { $0.s })
 
-                    // Draw Strings
                     for s in 0..<strings {
                         let y = topY + CGFloat(s) * strGap
                         let vib = vibratingStrings.contains(s)
@@ -266,7 +270,6 @@ struct VirtualFretboardStageView: View {
                         ctx.draw(Text(stringLabels[s]).font(.system(size: 10, weight: .bold)).foregroundColor(LuminaColors.textSecondary), at: CGPoint(x: 12, y: y))
                     }
 
-                    // Draw Glowing Finger Dots
                     for h in activeHits {
                         let cy = topY + CGFloat(h.s) * strGap
                         let cx = (h.f == 0) ? (nutX - 1) : (nutX + (CGFloat(h.f) - 0.5) * fretW)
@@ -296,7 +299,7 @@ struct VirtualFretboardStageView: View {
     }
 }
 
-// MARK: - 3. 1:1 3D Sculptural Virtual Drum Kit (Exact match to Image 1!)
+// MARK: - 3. 1:1 3D Sculptural Virtual Drum Kit
 struct VirtualDrums3DStageView: View {
     @EnvironmentObject var engine: IOSAudioEngine
     @State private var manualHitTimes: [Double] = Array(repeating: -10.0, count: 11)
@@ -421,7 +424,6 @@ struct VirtualDrums3DStageView: View {
             }
         }
 
-        // Merge manual tap hits
         for i in 0..<11 {
             let age = wallNow - manualHitTimes[i]
             if age >= 0 && age < holdSec {
@@ -465,7 +467,6 @@ struct VirtualDrums3DStageView: View {
             let ry = rx * (isKick ? 0.62 : 0.55)
             let sh = shellH * (1.0 - e * 0.10)
 
-            // Shockwave ring
             if rip > 0.01 {
                 let rr = 1.0 + rip * 0.72
                 ctx.stroke(
@@ -475,13 +476,11 @@ struct VirtualDrums3DStageView: View {
                 )
             }
 
-            // Grounded shadow
             ctx.fill(
                 Path(ellipseIn: CGRect(x: cx - rx * 1.06, y: cy + sh - ry * 0.75, width: rx * 2.12, height: ry * 1.95)),
                 with: .color(.black.opacity(0.35))
             )
 
-            // Cylindrical 3D matte shell
             let shellGrad = Gradient(colors: [
                 Color.lerp(accent, Color(hex: 0x0C0F16), t: 0.62),
                 Color.lerp(accent, Color(hex: 0xF6F4EE), t: 0.16 + Double(e) * 0.22),
@@ -495,7 +494,6 @@ struct VirtualDrums3DStageView: View {
             ctx.fill(Path(ellipseIn: CGRect(x: cx - rx, y: cy + sh - ry, width: rx * 2, height: ry * 2)), with: .linearGradient(shellGrad, startPoint: shStart, endPoint: shEnd))
             ctx.stroke(Path(ellipseIn: CGRect(x: cx - rx, y: cy + sh - ry, width: rx * 2, height: ry * 2)), with: .color(Color.lerp(Color(hex: 0xCBD5E1, alpha: 0.35), accent, t: 0.35)), lineWidth: 1.0)
 
-            // Satin drumhead
             let headRect = CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2)
             ctx.fill(
                 Path(ellipseIn: headRect),
@@ -509,7 +507,6 @@ struct VirtualDrums3DStageView: View {
                     endRadius: rx * 1.1
                 )
             )
-            // Metallic top hoop
             ctx.stroke(Path(ellipseIn: headRect), with: .color(e > 0.12 ? Color(hex: 0xF6F4EE) : accent.opacity(0.65)), lineWidth: e > 0.12 ? 2.1 : 1.4)
 
             let fSize = min(11.0, max(7.5, rx * 0.28))
@@ -554,7 +551,6 @@ struct VirtualDrums3DStageView: View {
                     endRadius: rx * 1.15
                 )
             )
-            // Lathing ring & bell dome
             ctx.stroke(Path(ellipseIn: CGRect(x: cx - rx * 0.62, y: cy - ry * 0.62, width: rx * 1.24, height: ry * 1.24)), with: .color(Color(hex: 0x2E2312, alpha: 0.20)), lineWidth: 0.8)
             ctx.fill(Path(ellipseIn: CGRect(x: cx - rx * 0.22, y: cy - ry * 0.24, width: rx * 0.44, height: ry * 0.48)), with: .color(Color(hex: 0xF5EBD4, alpha: 0.85)))
             ctx.fill(Path(ellipseIn: CGRect(x: cx - 1.8, y: cy - 2.4, width: 3.6, height: 3.6)), with: .color(Color(hex: 0x1A1E28)))
@@ -564,7 +560,6 @@ struct VirtualDrums3DStageView: View {
             ctx.draw(Text(pieceNames[idx]).font(.system(size: fSize, weight: .bold)).foregroundColor(Color(hex: 0x1B1711)), at: CGPoint(x: cx, y: cy + ry * 0.56))
         }
 
-        // Back-to-front draw order
         drawDrum(idx: 0, rScale: 1.32, shellH: 18, accent: LuminaColors.accentRose, isKick: true)
         drawDrum(idx: 3, rScale: 0.88, shellH: 12, accent: LuminaColors.accentLavender)
         drawDrum(idx: 4, rScale: 0.94, shellH: 13, accent: LuminaColors.accentLavender)
@@ -578,7 +573,6 @@ struct VirtualDrums3DStageView: View {
         drawCymbal(idx: 2, rScale: 0.95, isHiHat: true)
         drawCymbal(idx: 8, rScale: 1.16, isHiHat: false)
 
-        // Rigid fixed-length 3D Drumsticks
         let stickLen = min(max(44, min(w * 0.18, h * 0.48)), 86)
         func drawStick(tipX: CGFloat, tipY: CGFloat, isLeft: Bool, lift: CGFloat) {
             let baseDeg: Double = isLeft ? 118.0 : 62.0
