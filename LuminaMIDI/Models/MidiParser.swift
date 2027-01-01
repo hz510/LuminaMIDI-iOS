@@ -198,7 +198,7 @@ enum MidiParser {
             let noteCount = evs.filter { ($0.status & 0xF0) == 0x90 && $0.d2 > 0 }.count
             if noteCount == 0 { continue }
             let tIdx = tracks.count
-            let vCh = tIdx % 32
+            let vCh = tIdx % 29
             let isPerc = evs.contains { ($0.status & 0xF0) == 0x90 && ($0.status & 0x0F) == 9 }
             let firstProg = evs.first { ($0.status & 0xF0) == 0xC0 }?.d1 ?? 0
             let instLabel = GmInstruments.name(for: firstProg, isPercussion: isPerc)

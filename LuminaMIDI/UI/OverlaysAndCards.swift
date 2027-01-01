@@ -166,45 +166,16 @@ struct BottomGlassTransportDock: View {
                 .disabled(!hasSong)
             }
 
-            // Transport & Quick Controls Row: Mode | Speed | Prev-Play-Next | A-B | 调 | Mixer
-            HStack(spacing: 0) {
-                // Play Mode
-                let modeIcon: String = {
-                    switch engine.playMode {
-                    case .sequential: return "repeat"
-                    case .singleLoop: return "repeat.1"
-                    case .shuffle: return "shuffle"
-                    }
-                }()
-                Button(action: { engine.cyclePlayMode() }) {
-                    Image(systemName: modeIcon)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundColor(engine.playMode != .sequential ? LuminaColors.accentPrimary : LuminaColors.textSecondary)
-                        .frame(width: 34, height: 34)
-                        .glassChip(cornerRadius: 17, active: engine.playMode != .sequential, accent: LuminaColors.accentPrimary)
-                }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 4)
-
-                // Speed Chip
-                DockTextChip(
-                    text: String(format: "%.1fx", engine.playbackSpeed),
-                    active: speedOpen || abs(engine.playbackSpeed - 1.0) > 0.01,
-                    accent: LuminaColors.accentPrimary,
-                    action: onToggleSpeed
-                )
-
-                Spacer(minLength: 4)
-
-                // Center Prev / Pearl Play-Pause / Next
+            // Mathematically Centered Play Button + Balanced Compact Clusters
+            ZStack {
+                // Center Cluster: Prev / Pearl Play-Pause / Next (ALWAYS dead-center)
                 HStack(spacing: 8) {
                     Button(action: { engine.playPrev() }) {
                         Image(systemName: "backward.end.fill")
                             .font(.system(size: 13))
                             .foregroundColor(hasPlaylist ? LuminaColors.textPrimary : LuminaColors.textMuted)
-                            .frame(width: 34, height: 34)
-                            .glassChip(cornerRadius: 17, active: false)
+                            .frame(width: 32, height: 32)
+                            .glassChip(cornerRadius: 16, active: false)
                     }
                     .buttonStyle(.plain)
                     .disabled(!hasPlaylist)
@@ -215,19 +186,19 @@ struct BottomGlassTransportDock: View {
                                 .fill(
                                     LinearGradient(
                                         colors: hasSong
-                                            ? [Color(hex: 0xF0EDE6), Color(hex: 0xD4CCBE)]
+                                            ? [Color(hex: 0xF4F1EA), Color(hex: 0xD4CCBE)]
                                             : [Color.white.opacity(0.16), Color.white.opacity(0.08)],
                                         startPoint: .top,
                                         endPoint: .bottom
                                     )
                                 )
-                                .overlay(Circle().stroke(Color.white.opacity(hasSong ? 0.55 : 0.14), lineWidth: 1))
+                                .overlay(Circle().stroke(Color.white.opacity(hasSong ? 0.65 : 0.14), lineWidth: 1))
                             Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 19, weight: .bold))
+                                .font(.system(size: 18, weight: .bold))
                                 .foregroundColor(hasSong ? Color(hex: 0x13161E) : LuminaColors.textMuted)
                                 .offset(x: engine.isPlaying ? 0 : 1.5)
                         }
-                        .frame(width: 44, height: 44)
+                        .frame(width: 42, height: 42)
                     }
                     .buttonStyle(.plain)
                     .disabled(!hasSong)
@@ -236,44 +207,67 @@ struct BottomGlassTransportDock: View {
                         Image(systemName: "forward.end.fill")
                             .font(.system(size: 13))
                             .foregroundColor(hasPlaylist ? LuminaColors.textPrimary : LuminaColors.textMuted)
-                            .frame(width: 34, height: 34)
-                            .glassChip(cornerRadius: 17, active: false)
+                            .frame(width: 32, height: 32)
+                            .glassChip(cornerRadius: 16, active: false)
                     }
                     .buttonStyle(.plain)
                     .disabled(!hasPlaylist)
                 }
 
-                Spacer(minLength: 4)
+                // Left & Right Balanced Compact Clusters
+                HStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        let modeIcon: String = {
+                            switch engine.playMode {
+                            case .sequential: return "repeat"
+                            case .singleLoop: return "repeat.1"
+                            case .shuffle: return "shuffle"
+                            }
+                        }()
+                        Button(action: { engine.cyclePlayMode() }) {
+                            Image(systemName: modeIcon)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(engine.playMode != .sequential ? LuminaColors.accentPrimary : LuminaColors.textSecondary)
+                                .frame(width: 32, height: 32)
+                                .glassChip(cornerRadius: 16, active: engine.playMode != .sequential, accent: LuminaColors.accentPrimary)
+                        }
+                        .buttonStyle(.plain)
 
-                // A-B Loop Chip
-                DockTextChip(
-                    text: "A-B",
-                    active: abOpen || engine.abLoopEnabled,
-                    accent: LuminaColors.accentSage,
-                    action: onToggleAb
-                )
+                        DockTextChip(
+                            text: String(format: "%.1fx", engine.playbackSpeed),
+                            active: speedOpen || abs(engine.playbackSpeed - 1.0) > 0.01,
+                            accent: LuminaColors.accentPrimary,
+                            action: onToggleSpeed
+                        )
+                    }
 
-                Spacer(minLength: 4)
+                    Spacer(minLength: 136)
 
-                // Transpose Chip
-                let trText = engine.transposeSemitones == 0 ? "调" : (engine.transposeSemitones > 0 ? "+\(engine.transposeSemitones)" : "\(engine.transposeSemitones)")
-                DockTextChip(
-                    text: trText,
-                    active: transposeOpen || engine.transposeSemitones != 0,
-                    accent: LuminaColors.accentLavender,
-                    action: onToggleTranspose
-                )
+                    HStack(spacing: 6) {
+                        DockTextChip(
+                            text: "A-B",
+                            active: abOpen || engine.abLoopEnabled,
+                            accent: LuminaColors.accentSage,
+                            action: onToggleAb
+                        )
 
-                Spacer(minLength: 4)
+                        let trText = engine.transposeSemitones == 0 ? "调" : (engine.transposeSemitones > 0 ? "+\(engine.transposeSemitones)" : "\(engine.transposeSemitones)")
+                        DockTextChip(
+                            text: trText,
+                            active: transposeOpen || engine.transposeSemitones != 0,
+                            accent: LuminaColors.accentLavender,
+                            action: onToggleTranspose
+                        )
 
-                // Mixer Chip
-                let mixerTxt = soloCount > 0 ? "S:\(soloCount)" : (mutedCount > 0 ? "M:\(mutedCount)" : "\(engine.tracks.count)轨")
-                DockTextChip(
-                    text: mixerTxt,
-                    active: soloCount > 0 || mutedCount > 0 || engine.audioTrackName != nil,
-                    accent: soloCount > 0 ? LuminaColors.accentSage : LuminaColors.accentChampagne,
-                    action: onOpenMixer
-                )
+                        let mixerTxt = soloCount > 0 ? "S:\(soloCount)" : (mutedCount > 0 ? "M:\(mutedCount)" : "\(engine.tracks.count)轨")
+                        DockTextChip(
+                            text: mixerTxt,
+                            active: soloCount > 0 || mutedCount > 0 || engine.audioTrackName != nil,
+                            accent: soloCount > 0 ? LuminaColors.accentSage : LuminaColors.accentChampagne,
+                            action: onOpenMixer
+                        )
+                    }
+                }
             }
         }
         .padding(.horizontal, 12)

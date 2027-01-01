@@ -6,7 +6,8 @@ import UIKit
 
 final class IOSAudioEngine: ObservableObject {
     static let sampleRate: Double = 44100.0
-    static let livePianoCh: Int32 = 30
+    static let livePianoCh: Int32 = 29
+    static let livePluckCh: Int32 = 30
     static let liveDrumCh: Int32 = 31
 
     private let synth = LuminaSynthBridge.shared()
@@ -359,7 +360,14 @@ final class IOSAudioEngine: ObservableObject {
     }
 
     private func configureLiveChannels() {
-        synth.configureChannel(Self.livePianoCh, isPercussion: false, bank: 0, program: 0, sfId: defaultSfId)
+        // Match live piano keyboard to the current song's piano track (SF2 + bank + program)
+        let pianoTrack = tracks.first(where: { !$0.isPercussion && ($0.program <= 7 || $0.name.lowercased().contains("piano") || $0.name.contains("钢琴")) })
+            ?? tracks.first(where: { !$0.isPercussion })
+        let pSfId = (pianoTrack != nil && pianoTrack!.sfId > 0) ? pianoTrack!.sfId : defaultSfId
+        let pBank = Int32(pianoTrack?.bank ?? 0)
+        let pProg = Int32(pianoTrack?.program ?? 0)
+        synth.configureChannel(Self.livePianoCh, isPercussion: false, bank: pBank, program: pProg, sfId: pSfId)
+        synth.configureChannel(Self.livePluckCh, isPercussion: false, bank: 0, program: 25, sfId: defaultSfId)
         synth.configureChannel(Self.liveDrumCh, isPercussion: true, bank: 128, program: 0, sfId: defaultSfId)
     }
 
@@ -567,15 +575,18 @@ final class IOSAudioEngine: ObservableObject {
                     self.defaults.set(fileName, forKey: "lm5_last_song_file")
                     self.externalLyrics = nil
 
+                    var mergedTracks = parsed.tracks
+                    self.restoreSongTrackOverrides(for: fileName, parsedTracks: &mergedTracks)
+
                     self.lock.lock()
                     self.rtPlaying = false
                     self.synth.resetChannels()
-                    for t in parsed.tracks {
-                        self.synth.configureChannel(Int32(t.virtualChannel), isPercussion: t.isPercussion, bank: Int32(t.bank), program: Int32(t.program), sfId: self.defaultSfId)
+                    for t in mergedTracks {
+                        let effSf = (t.sfId > 0) ? t.sfId : self.defaultSfId
+                        self.synth.configureChannel(Int32(t.virtualChannel), isPercussion: t.isPercussion, bank: Int32(t.bank), program: Int32(t.program), sfId: effSf)
                     }
-                    self.configureLiveChannels()
                     self.rtSong = parsed
-                    self.rtTracks = parsed.tracks
+                    self.rtTracks = mergedTracks
                     self.rtPositionSec = 0.0
                     self.eventIndex = 0
                     self.rtAbEnabled = false
@@ -583,14 +594,15 @@ final class IOSAudioEngine: ObservableObject {
                     self.rtAbEndSec = nil
                     let totalDur = max(parsed.durationSec, max(0, self.audioDurationSec + self.audioOffsetSec))
                     self.rtDurationSec = totalDur
-                    self.syncMixerLocked(tracksSnapshot: parsed.tracks)
+                    self.syncMixerLocked(tracksSnapshot: mergedTracks)
                     self.rtPlaying = autoPlay
                     self.lock.unlock()
 
                     if autoPlay && !self.avEngine.isRunning { try? self.avEngine.start() }
 
                     self.song = parsed
-                    self.tracks = parsed.tracks
+                    self.tracks = mergedTracks
+                    self.configureLiveChannels()
                     self.currentBpm = parsed.initialBpm
                     self.positionSec = 0.0
                     self.abLoopEnabled = false
@@ -716,6 +728,54 @@ final class IOSAudioEngine: ObservableObject {
         rtTracks = tracks
         synth.assignChannel(Int32(t.virtualChannel), sfId: sfId, bank: Int32(bank), program: Int32(program))
         lock.unlock()
+        configureLiveChannels()
+        saveCurrentSongTrackOverrides()
+    }
+
+    private func trackOverridePrefKey(for midiFile: String) -> String {
+        "lm7_song_track_sf2_\(midiFile)"
+    }
+
+    private func saveCurrentSongTrackOverrides() {
+        guard let fn = currentFileName else { return }
+        let records: [SavedTrackInstrumentRecord] = tracks.compactMap { t in
+            guard t.programOverridden || t.sfId > 0 else { return nil }
+            let sfFile = soundFonts.first(where: { $0.id == t.sfId })?.fileName ?? ""
+            return SavedTrackInstrumentRecord(
+                trackIndex: t.id,
+                sfFileName: sfFile,
+                sfName: t.sfName,
+                bank: t.bank,
+                program: t.program,
+                instrumentName: t.instrumentName
+            )
+        }
+        let key = trackOverridePrefKey(for: fn)
+        if records.isEmpty {
+            defaults.removeObject(forKey: key)
+        } else if let data = try? JSONEncoder().encode(records) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    private func restoreSongTrackOverrides(for midiFile: String, parsedTracks: inout [MidiTrackInfo]) {
+        guard let data = defaults.data(forKey: trackOverridePrefKey(for: midiFile)),
+              let records = try? JSONDecoder().decode([SavedTrackInstrumentRecord].self, from: data) else { return }
+        for rec in records {
+            guard parsedTracks.indices.contains(rec.trackIndex) else { continue }
+            var resolvedSfId: Int32 = -1
+            var resolvedSfName = "默认音色库"
+            if !rec.sfFileName.isEmpty, let match = soundFonts.first(where: { $0.fileName == rec.sfFileName }) {
+                resolvedSfId = match.id
+                resolvedSfName = match.name
+            }
+            parsedTracks[rec.trackIndex].sfId = resolvedSfId
+            parsedTracks[rec.trackIndex].sfName = resolvedSfName
+            parsedTracks[rec.trackIndex].bank = rec.bank
+            parsedTracks[rec.trackIndex].program = rec.program
+            parsedTracks[rec.trackIndex].instrumentName = rec.instrumentName
+            parsedTracks[rec.trackIndex].programOverridden = true
+        }
     }
 
     // MARK: - Backing Audio Track (Per-Song Persisted)
@@ -961,10 +1021,10 @@ final class IOSAudioEngine: ObservableObject {
     func manualPluckNote(pitch: Int, isBass: Bool) {
         if !avEngine.isRunning { try? avEngine.start() }
         let p = max(0, min(127, pitch))
-        synth.sendProgramChangeCh(Self.livePianoCh, bank: 0, program: isBass ? 33 : 25)
-        synth.noteStartCh(Self.livePianoCh, key: Int32(p), velocity: 108)
+        synth.sendProgramChangeCh(Self.livePluckCh, bank: 0, program: isBass ? 33 : 25)
+        synth.noteStartCh(Self.livePluckCh, key: Int32(p), velocity: 108)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            self?.synth.noteStopCh(Self.livePianoCh, key: Int32(p))
+            self?.synth.noteStopCh(Self.livePluckCh, key: Int32(p))
         }
     }
 

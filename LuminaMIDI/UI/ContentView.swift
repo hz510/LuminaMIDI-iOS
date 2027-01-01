@@ -154,8 +154,9 @@ struct ContentView: View {
                             activeSheet = .mixer
                         }
                     )
+                    .frame(maxWidth: isWide ? 600 : .infinity)
                     .padding(.horizontal, sidePad)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, isLandscape ? 2 : 6)
                 }
 
                 // Layer 6: Jump-to-Time Modal

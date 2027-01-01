@@ -283,8 +283,8 @@ struct VirtualFretboardStageView: View {
                 accentColor: only.color
             )
         } else {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 8) {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(spacing: 10) {
                     ForEach(matched) { tr in
                         SingleTrackFretboardCard(
                             track: tr,
@@ -292,9 +292,10 @@ struct VirtualFretboardStageView: View {
                             title: "\(tr.name) · \(tr.instrumentName)",
                             accentColor: tr.color
                         )
-                        .frame(height: 118)
+                        .frame(height: 112)
                     }
                 }
+                .padding(.bottom, 6)
             }
         }
     }
@@ -352,12 +353,9 @@ struct SingleTrackFretboardCard: View {
                     drawFretboard(ctx: &ctx, size: size, activeNotes: activeNotes)
                 }
                 .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onEnded { val in
-                            handleFretTap(location: val.location, size: geo.size)
-                        }
-                )
+                .onTapGesture(coordinateSpace: .local) { loc in
+                    handleFretTap(location: loc, size: geo.size)
+                }
             }
         }
     }
@@ -410,15 +408,37 @@ struct SingleTrackFretboardCard: View {
             }
         }
 
+        // Physical Human Hand Voicing Solver (distinct strings, ergonomic 4-fret span)
         var activeHits: [(s: Int, f: Int, col: Color)] = []
-        for n in activeNotes {
+        var usedStrings = Set<Int>()
+        let sortedNotes = activeNotes.sorted { $0.pitch < $1.pitch }
+        // Estimate ergonomic hand anchor fret from active notes
+        var anchorFret = 5
+        if let firstN = sortedNotes.first {
+            let midStr = openPitches[strings / 2]
+            anchorFret = max(1, min(12, firstN.pitch - midStr + 2))
+        }
+        for n in sortedNotes {
             var bestS = -1
-            var bestF = 99
-            for s in 0..<strings {
+            var bestF = 0
+            var bestCost = 9999.0
+            for s in 0..<strings where !usedStrings.contains(s) {
                 let f = n.pitch - openPitches[s]
-                if f >= 0 && f <= frets && f < bestF { bestF = f; bestS = s }
+                if f >= 0 && f <= frets {
+                    // Prefer frets within human 4-fret span [anchor-1 .. anchor+3] or open string (f==0)
+                    let spanPenalty = (f == 0) ? 1.5 : abs(Double(f - anchorFret))
+                    let stretchPenalty = (f > 0 && abs(f - anchorFret) > 3) ? 12.0 : 0.0
+                    let cost = spanPenalty + stretchPenalty + Double(f) * 0.12
+                    if cost < bestCost {
+                        bestCost = cost; bestS = s; bestF = f
+                    }
+                }
             }
-            if bestS >= 0 { activeHits.append((bestS, bestF, accentColor)) }
+            if bestS >= 0 {
+                usedStrings.insert(bestS)
+                activeHits.append((bestS, bestF, accentColor))
+                if bestF > 0 { anchorFret = bestF }
+            }
         }
         if let mh = manualHit, Date().timeIntervalSince(mh.time) < 0.45 {
             activeHits.append((mh.string, mh.fret, LuminaColors.accentChampagne))
@@ -541,6 +561,8 @@ struct VirtualDrums3DStageView: View {
         var activeLabels: [String] = []
         var lastLSlot = 1; var lastLTime = -10.0
         var lastRSlot = 2; var lastRTime = -10.0
+        var lastHandWasRight = false
+        var handHits: [(Double, Int)] = []
 
         let now = engine.positionSec
         let holdSec = 0.24
@@ -548,17 +570,13 @@ struct VirtualDrums3DStageView: View {
         if let song = engine.song {
             for n in song.notes {
                 if n.startSec > now + 0.025 { break }
-                if n.startSec < now - 0.50 { continue }
+                if n.startSec < now - 0.65 { continue }
                 let isDrum = n.isPercussion || (engine.tracks.indices.contains(n.trackIndex) && engine.tracks[n.trackIndex].isPercussion)
                 if !isDrum { continue }
                 if engine.tracks.indices.contains(n.trackIndex), engine.tracks[n.trackIndex].muted { continue }
 
                 let slot = mapDrumPitchToPiece(n.pitch)
-                if slot != 0 {
-                    let preferRight = [2, 4, 5, 7, 8].contains(slot)
-                    if preferRight { lastRSlot = slot; lastRTime = n.startSec }
-                    else { lastLSlot = slot; lastLTime = n.startSec }
-                }
+                if slot != 0 { handHits.append((n.startSec, slot)) }
 
                 if n.startSec >= now - holdSec {
                     let age = max(0.0, now - n.startSec)
@@ -570,6 +588,53 @@ struct VirtualDrums3DStageView: View {
                     let r = CGFloat(min(1.0, max(0.02, age / holdSec)))
                     if ripple[slot] <= 0.01 || r < ripple[slot] { ripple[slot] = r }
                     if age <= 0.16 && !activeLabels.contains(pieceNames[slot]) { activeLabels.append(pieceNames[slot]) }
+                }
+            }
+        }
+
+        // Ergonomic Human Drummer Hand Assignment + Physical Single-Hand Speed Limit
+        var hIdx = 0
+        while hIdx < handHits.count {
+            let t0 = handHits[hIdx].0
+            var cluster: [Int] = []
+            while hIdx < handHits.count && (handHits[hIdx].0 - t0) <= 0.024 {
+                let s = handHits[hIdx].1
+                if !cluster.contains(s) { cluster.append(s) }
+                hIdx += 1
+            }
+            if cluster.count >= 2 {
+                let sA = cluster[0], sB = cluster[1]
+                let pair: (Int, Int)
+                if (sA == 1 && sB == 2) || (sA == 2 && sB == 1) {
+                    pair = (1, 2) // Classic cross-handed Snare(L) + Hi-Hat(R)
+                } else if kitCentersX[sA] <= kitCentersX[sB] {
+                    pair = (sA, sB)
+                } else {
+                    pair = (sB, sA)
+                }
+                lastLTime = t0; lastLSlot = pair.0
+                lastRTime = t0; lastRSlot = pair.1
+                lastHandWasRight = true
+            } else if let s = cluster.first {
+                let dtL = t0 - lastLTime
+                let dtR = t0 - lastRTime
+                let preferRight = [2, 4, 5, 7, 8].contains(s)
+                let isRapidSame = (s == lastLSlot && dtL < 0.135) || (s == lastRSlot && dtR < 0.135)
+                let isRapidFill = min(dtL, dtR) < 0.115
+                let useRight: Bool
+                if isRapidSame || isRapidFill {
+                    useRight = !lastHandWasRight
+                } else if preferRight && dtR < 0.085 && lastRSlot != s && dtL >= 0.085 {
+                    useRight = false
+                } else if !preferRight && dtL < 0.085 && lastLSlot != s && dtR >= 0.085 {
+                    useRight = true
+                } else {
+                    useRight = preferRight
+                }
+                if useRight {
+                    lastRTime = t0; lastRSlot = s; lastHandWasRight = true
+                } else {
+                    lastLTime = t0; lastLSlot = s; lastHandWasRight = false
                 }
             }
         }

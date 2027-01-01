@@ -5,7 +5,7 @@ import UIKit
 private struct Camera3DWaterfall {
     let vx: CGFloat
     let vy: CGFloat
-    let horizonDistH: CGFloat // strikeY - vy
+    let horizonDistH: CGFloat
     let kDepth: CGFloat
 
     func scaleAtZ(_ z: CGFloat) -> CGFloat {
@@ -76,7 +76,7 @@ private struct Camera3DWaterfall {
 private struct Camera3DHorizontal {
     let vx: CGFloat
     let vy: CGFloat
-    let horizonDistW: CGFloat // vx - playheadX
+    let horizonDistW: CGFloat
     let kDepth: CGFloat
 
     func scaleAtZ(_ z: CGFloat) -> CGFloat {
@@ -172,11 +172,7 @@ final class RollParticleEngine {
             if s.life > 0 {
                 s.x += s.vx * dt
                 s.y += s.vy * dt
-                if horizontal {
-                    s.vx *= 0.94
-                } else {
-                    s.vy += 90 * dt
-                }
+                if horizontal { s.vx *= 0.94 } else { s.vy += 90 * dt }
                 next.append(s)
             }
         }
@@ -186,22 +182,13 @@ final class RollParticleEngine {
     func emitBurst(x: CGFloat, y: CGFloat, color: Color, horizontal: Bool, count: Int = 7) {
         guard sparks.count < 260 else { return }
         for _ in 0..<count {
-            let ang: CGFloat
-            if horizontal {
-                ang = CGFloat.random(in: -0.9...0.9)
-            } else {
-                ang = CGFloat.random(in: -CGFloat.pi * 0.88 ... -CGFloat.pi * 0.12)
-            }
+            let ang: CGFloat = horizontal ? CGFloat.random(in: -0.9...0.9) : CGFloat.random(in: -CGFloat.pi * 0.88 ... -CGFloat.pi * 0.12)
             let spd = CGFloat.random(in: 45...145)
             sparks.append(Spark(
-                x: x + CGFloat.random(in: -3...3),
-                y: y + CGFloat.random(in: -2...2),
-                vx: cos(ang) * spd,
-                vy: sin(ang) * spd,
-                life: CGFloat.random(in: 0.35...0.75),
-                maxLife: 0.75,
-                radius: CGFloat.random(in: 1.4...2.8),
-                color: color
+                x: x + CGFloat.random(in: -3...3), y: y + CGFloat.random(in: -2...2),
+                vx: cos(ang) * spd, vy: sin(ang) * spd,
+                life: CGFloat.random(in: 0.35...0.75), maxLife: 0.75,
+                radius: CGFloat.random(in: 1.4...2.8), color: color
             ))
         }
     }
@@ -209,19 +196,15 @@ final class RollParticleEngine {
     func emitCometDust(x: CGFloat, y: CGFloat, color: Color) {
         guard sparks.count < 260 else { return }
         sparks.append(Spark(
-            x: x + CGFloat.random(in: -2.5...2.5),
-            y: y + CGFloat.random(in: -2.5...2.5),
-            vx: CGFloat.random(in: -14...14),
-            vy: CGFloat.random(in: -22 ... -6),
-            life: CGFloat.random(in: 0.25...0.55),
-            maxLife: 0.55,
-            radius: CGFloat.random(in: 1.0...2.0),
-            color: color
+            x: x + CGFloat.random(in: -2.5...2.5), y: y + CGFloat.random(in: -2.5...2.5),
+            vx: CGFloat.random(in: -14...14), vy: CGFloat.random(in: -22 ... -6),
+            life: CGFloat.random(in: 0.25...0.55), maxLife: 0.55,
+            radius: CGFloat.random(in: 1.0...2.0), color: color
         ))
     }
 }
 
-// MARK: - True Polyphonic Multi-Touch UIKit Overlay for Live Piano Playing + Free 3D Orbit
+// MARK: - True Polyphonic Multi-Touch UIKit Overlay
 struct MultiTouchPianoOverlay: UIViewRepresentable {
     var onTouchesUpdated: ([CGPoint], CGSize) -> Void
     var onOrbitDrag: (CGPoint, Bool) -> Void
@@ -254,20 +237,14 @@ final class MultiTouchPianoUIView: UIView {
     private var orbitStart: CGPoint = .zero
 
     private func emitAllTouches() {
-        let pts = activeTouches.map { $0.location(in: self) }
-        onTouchesUpdated?(pts, bounds.size)
+        onTouchesUpdated?(activeTouches.map { $0.location(in: self) }, bounds.size)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for t in touches {
-            if t.tapCount == 2 {
-                onDoubleTap?()
-            }
+            if t.tapCount == 2 { onDoubleTap?() }
             activeTouches.insert(t)
-            if orbitTouch == nil {
-                orbitTouch = t
-                orbitStart = t.location(in: self)
-            }
+            if orbitTouch == nil { orbitTouch = t; orbitStart = t.location(in: self) }
         }
         emitAllTouches()
     }
@@ -276,18 +253,14 @@ final class MultiTouchPianoUIView: UIView {
         emitAllTouches()
         if let ot = orbitTouch, touches.contains(ot) {
             let cur = ot.location(in: self)
-            let delta = CGPoint(x: cur.x - orbitStart.x, y: cur.y - orbitStart.y)
-            onOrbitDrag?(delta, false)
+            onOrbitDrag?(CGPoint(x: cur.x - orbitStart.x, y: cur.y - orbitStart.y), false)
         }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         for t in touches {
             activeTouches.remove(t)
-            if t == orbitTouch {
-                orbitTouch = nil
-                onOrbitDrag?(.zero, true)
-            }
+            if t == orbitTouch { orbitTouch = nil; onOrbitDrag?(.zero, true) }
         }
         emitAllTouches()
     }
@@ -310,78 +283,73 @@ struct PianoRollCanvasView: View {
     private static let raySin: [CGFloat] = (0..<16).map { CGFloat(sin(Double($0) * .pi / 8.0)) }
 
     var body: some View {
-        GeometryReader { geo in
-            let size = geo.size
-            ZStack {
-                // 1. Deep Obsidian Canvas Base
-                LinearGradient(
-                    colors: [LuminaColors.bgDeep, LuminaColors.bgMid, LuminaColors.bgDeep],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea()
-
-                // 2. Custom Background Image
-                if let bg = engine.backgroundImage {
-                    Image(uiImage: bg)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .scaleEffect(engine.bgScale)
-                        .offset(x: engine.bgOffsetX * size.width * 0.5, y: engine.bgOffsetY * size.height * 0.5)
-                        .frame(width: size.width, height: size.height)
-                        .clipped()
-                        .overlay(Color.black.opacity(engine.bgDimAlpha))
-                        .ignoresSafeArea()
-                }
-
-                // 3. Real-Time 2D/3D Piano Roll + 3D Keyboard + Particles Canvas
-                TimelineView(.animation) { timeline in
-                    let wallSec = timeline.date.timeIntervalSinceReferenceDate
-                    Canvas { ctx, cSize in
-                        guard cSize.width > 20 && cSize.height > 60 else { return }
-                        particleEngine.step(now: wallSec, horizontal: engine.rollMode == .horizontal)
-                        if engine.rollMode == .waterfall {
-                            drawWaterfall(ctx: &ctx, size: cSize, wallSec: wallSec)
-                        } else {
-                            drawHorizontal(ctx: &ctx, size: cSize, wallSec: wallSec)
-                        }
-                        if engine.enableParticles {
-                            drawSparks(ctx: &ctx)
-                        }
+        ZStack {
+            // 1. Full-Screen Edge-to-Edge Obsidian Base & Wallpaper (covers behind header & dock!)
+            GeometryReader { fullGeo in
+                ZStack {
+                    LinearGradient(
+                        colors: [LuminaColors.bgDeep, LuminaColors.bgMid, LuminaColors.bgDeep],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    if let bg = engine.backgroundImage {
+                        Image(uiImage: bg)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .scaleEffect(engine.bgScale)
+                            .offset(x: engine.bgOffsetX * fullGeo.size.width * 0.5, y: engine.bgOffsetY * fullGeo.size.height * 0.5)
+                            .frame(width: fullGeo.size.width, height: fullGeo.size.height)
+                            .clipped()
+                            .overlay(Color.black.opacity(engine.bgDimAlpha))
                     }
                 }
+            }
+            .ignoresSafeArea()
 
-                // 4. Polyphonic Multi-Touch Layer (Keyboard chords + Free 3D Orbit)
-                MultiTouchPianoOverlay(
-                    onTouchesUpdated: { pts, sz in
-                        handlePolyphonicTouches(points: pts, size: sz)
-                    },
-                    onOrbitDrag: { delta, ended in
-                        if ended {
-                            dragStartYaw = engine.freeYaw
-                            dragStartPitch = engine.freePitch
-                        } else if engine.view3D == .free3D && engine.manualPressedKeys.isEmpty {
-                            let dx = Double(delta.x) / Double(max(1, size.width))
-                            let dy = Double(delta.y) / Double(max(1, size.height))
-                            engine.freeYaw = max(-0.65, min(0.65, dragStartYaw + dx * 1.1))
-                            engine.freePitch = max(0.05, min(1.0, dragStartPitch + dy * 0.85))
-                        }
-                    },
-                    onDoubleTap: {
-                        if engine.view3D == .free3D {
-                            engine.freeYaw = 0.0
-                            engine.freePitch = 0.45
-                            dragStartYaw = 0.0
-                            dragStartPitch = 0.45
+            // 2. Real-Time Piano Roll + 3D Keyboard + Particles Canvas
+            GeometryReader { geo in
+                let size = geo.size
+                ZStack {
+                    TimelineView(.animation) { timeline in
+                        let wallSec = timeline.date.timeIntervalSinceReferenceDate
+                        Canvas { ctx, cSize in
+                            guard cSize.width > 20 && cSize.height > 60 else { return }
+                            particleEngine.step(now: wallSec, horizontal: engine.rollMode == .horizontal)
+                            if engine.rollMode == .waterfall {
+                                drawWaterfall(ctx: &ctx, size: cSize, wallSec: wallSec)
+                            } else {
+                                drawHorizontal(ctx: &ctx, size: cSize, wallSec: wallSec)
+                            }
+                            if engine.enableParticles { drawSparks(ctx: &ctx) }
                         }
                     }
-                )
-                .simultaneousGesture(
-                    MagnificationGesture().onChanged { scale in
-                        let next = engine.lookaheadSec / Double(max(0.5, min(2.0, scale)))
-                        engine.lookaheadSec = max(1.0, min(30.0, next))
-                    }
-                )
+
+                    MultiTouchPianoOverlay(
+                        onTouchesUpdated: { pts, sz in handlePolyphonicTouches(points: pts, size: sz) },
+                        onOrbitDrag: { delta, ended in
+                            if ended {
+                                dragStartYaw = engine.freeYaw; dragStartPitch = engine.freePitch
+                            } else if engine.view3D == .free3D && engine.manualPressedKeys.isEmpty {
+                                let dx = Double(delta.x) / Double(max(1, size.width))
+                                let dy = Double(delta.y) / Double(max(1, size.height))
+                                engine.freeYaw = max(-0.65, min(0.65, dragStartYaw + dx * 1.1))
+                                engine.freePitch = max(0.05, min(1.0, dragStartPitch + dy * 0.85))
+                            }
+                        },
+                        onDoubleTap: {
+                            if engine.view3D == .free3D {
+                                engine.freeYaw = 0.0; engine.freePitch = 0.45
+                                dragStartYaw = 0.0; dragStartPitch = 0.45
+                            }
+                        }
+                    )
+                    .simultaneousGesture(
+                        MagnificationGesture().onChanged { scale in
+                            let next = engine.lookaheadSec / Double(max(0.5, min(2.0, scale)))
+                            engine.lookaheadSec = max(1.0, min(30.0, next))
+                        }
+                    )
+                }
             }
         }
     }
@@ -431,7 +399,7 @@ struct PianoRollCanvasView: View {
         return rects
     }
 
-    // MARK: - Polyphonic Multi-Touch Hit Testing (Perspective-Accurate in 3D!)
+    // MARK: - Polyphonic Multi-Touch Hit Testing
     private func handlePolyphonicTouches(points: [CGPoint], size: CGSize) {
         let (lo, hi) = keyRange()
         var newPitches: Set<Int> = []
@@ -483,15 +451,11 @@ struct PianoRollCanvasView: View {
         }
 
         let oldPitches = engine.manualPressedKeys
-        for p in oldPitches.subtracting(newPitches) {
-            engine.manualNoteOff(pitch: p)
-        }
-        for p in newPitches.subtracting(oldPitches) {
-            engine.manualNoteOn(pitch: p)
-        }
+        for p in oldPitches.subtracting(newPitches) { engine.manualNoteOff(pitch: p) }
+        for p in newPitches.subtracting(oldPitches) { engine.manualNoteOn(pitch: p) }
     }
 
-    // MARK: - WATERFALL MODE (Vertical Piano Roll + Bottom 3D/2D Keyboard)
+    // MARK: - WATERFALL MODE
     private func drawWaterfall(ctx: inout GraphicsContext, size: CGSize, wallSec: Double) {
         let now = engine.positionSec
         let isLandscape = size.width > size.height
@@ -501,12 +465,8 @@ struct PianoRollCanvasView: View {
         let keyRects = buildWaterfallKeyRects(width: size.width, lo: lo, hi: hi)
         let lookahead = max(1.0, engine.lookaheadSec)
         let is3D = (engine.view3D != .flat2D)
-        let cam = Camera3DWaterfall.build(
-            width: size.width, strikeY: strikeY, view3D: engine.view3D,
-            wallSec: wallSec, freeYaw: engine.freeYaw, freePitch: engine.freePitch
-        )
+        let cam = Camera3DWaterfall.build(width: size.width, strikeY: strikeY, view3D: engine.view3D, wallSec: wallSec, freeYaw: engine.freeYaw, freePitch: engine.freePitch)
 
-        // Octave & Lane Guide Lines (100% collinear with keyboard key edges!)
         let gridCol = Color.white.opacity(0.065)
         for p in lo...hi where !GmInstruments.isBlackKey(p) && p % 12 == 0 {
             if let r = keyRects[p] {
@@ -541,14 +501,10 @@ struct PianoRollCanvasView: View {
                 let zTail = CGFloat(min(1.0, (n.endSec - now) / lookahead))
                 if zTail <= zHead + 0.001 { continue }
 
-                drawWaterfallNote(
-                    ctx: &ctx, x: kr.x, w: kr.w, zHead: zHead, zTail: zTail,
-                    cam: cam, is3D: is3D, col: col, isPlayingNow: isPlayingNow
-                )
+                drawWaterfallNote(ctx: &ctx, x: kr.x, w: kr.w, zHead: zHead, zTail: zTail, cam: cam, is3D: is3D, col: col, isPlayingNow: isPlayingNow)
             }
         }
 
-        // Emit key-strike spark bursts
         let currentActive = Set(activeColors.keys)
         if engine.enableParticles {
             for p in currentActive.subtracting(particleEngine.prevActivePitches) {
@@ -559,28 +515,13 @@ struct PianoRollCanvasView: View {
         }
         particleEngine.prevActivePitches = currentActive
 
-        // Glowing Strike Beam
         let beamRect = CGRect(x: 0, y: strikeY - 2.2, width: size.width, height: 2.5)
-        ctx.fill(
-            Path(beamRect),
-            with: .linearGradient(
-                Gradient(colors: [LuminaColors.accentPrimary.opacity(0.28), LuminaColors.accentChampagne.opacity(0.68), LuminaColors.accentPrimary.opacity(0.28)]),
-                startPoint: CGPoint(x: 0, y: strikeY),
-                endPoint: CGPoint(x: size.width, y: strikeY)
-            )
-        )
+        ctx.fill(Path(beamRect), with: .linearGradient(Gradient(colors: [LuminaColors.accentPrimary.opacity(0.28), LuminaColors.accentChampagne.opacity(0.68), LuminaColors.accentPrimary.opacity(0.28)]), startPoint: CGPoint(x: 0, y: strikeY), endPoint: CGPoint(x: size.width, y: strikeY)))
 
-        // Exact 3D/2D Bottom Piano Keyboard
         if is3D {
-            drawBottomPianoKeyboard3D(
-                ctx: &ctx, width: size.width, yStart: strikeY, kbH: kbH,
-                cam: cam, lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors
-            )
+            drawBottomPianoKeyboard3D(ctx: &ctx, width: size.width, yStart: strikeY, kbH: kbH, cam: cam, lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors)
         } else {
-            drawBottomPianoKeyboard2D(
-                ctx: &ctx, width: size.width, yStart: strikeY, kbH: kbH,
-                lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors
-            )
+            drawBottomPianoKeyboard2D(ctx: &ctx, width: size.width, yStart: strikeY, kbH: kbH, lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors)
         }
     }
 
@@ -612,26 +553,19 @@ struct PianoRollCanvasView: View {
             if engine.enableGlow {
                 let sheathW = headHalfW * 0.72
                 var sheath = Path()
-                sheath.move(to: CGPoint(x: pHead.x - sheathW, y: pHead.y))
-                sheath.addLine(to: pTail)
-                sheath.addLine(to: CGPoint(x: pHead.x + sheathW, y: pHead.y))
-                sheath.closeSubpath()
+                sheath.move(to: CGPoint(x: pHead.x - sheathW, y: pHead.y)); sheath.addLine(to: pTail); sheath.addLine(to: CGPoint(x: pHead.x + sheathW, y: pHead.y)); sheath.closeSubpath()
                 let sheathTint = Color.lerp(col, Color(hex: 0xD6EEFF), t: 0.45)
                 ctx.fill(sheath, with: .linearGradient(Gradient(colors: [sheathTint.opacity(isPlayingNow ? 0.55 : 0.34), col.opacity(0.16), .clear]), startPoint: pHead, endPoint: pTail))
             }
 
             let needleW = max(1.0, headHalfW * 0.30)
             var needle = Path()
-            needle.move(to: CGPoint(x: pHead.x - needleW, y: pHead.y))
-            needle.addLine(to: pTail)
-            needle.addLine(to: CGPoint(x: pHead.x + needleW, y: pHead.y))
-            needle.closeSubpath()
+            needle.move(to: CGPoint(x: pHead.x - needleW, y: pHead.y)); needle.addLine(to: pTail); needle.addLine(to: CGPoint(x: pHead.x + needleW, y: pHead.y)); needle.closeSubpath()
             let midTint = Color.lerp(col, Color(hex: 0xEAF6FF), t: 0.55)
             ctx.fill(needle, with: .linearGradient(Gradient(colors: [Color.white.opacity(0.96), midTint.opacity(0.75), col.opacity(0.28), .clear]), startPoint: pHead, endPoint: pTail))
 
             var coreLine = Path()
-            coreLine.move(to: pHead)
-            coreLine.addLine(to: CGPoint(x: pHead.x + (pTail.x - pHead.x) * 0.88, y: pHead.y + (pTail.y - pHead.y) * 0.88))
+            coreLine.move(to: pHead); coreLine.addLine(to: CGPoint(x: pHead.x + (pTail.x - pHead.x) * 0.88, y: pHead.y + (pTail.y - pHead.y) * 0.88))
             ctx.stroke(coreLine, with: .linearGradient(Gradient(colors: [Color.white.opacity(0.98), Color(hex: 0xE8F4FF, alpha: 0.55), .clear]), startPoint: pHead, endPoint: pTail), lineWidth: max(0.9, headHalfW * 0.16))
 
             let unitR = max(3.0, min(9.5, headHalfW * 0.85))
@@ -674,7 +608,6 @@ struct PianoRollCanvasView: View {
                 ctx.fill(Path(roundedRect: rect, cornerRadius: cr), with: .linearGradient(Gradient(colors: [col.opacity(0.76), Color.lerp(col, .white, t: isPlayingNow ? 0.35 : 0.12)]), startPoint: pTL, endPoint: pBL))
                 ctx.stroke(Path(roundedRect: rect, cornerRadius: cr), with: .color(.white.opacity(isPlayingNow ? 0.75 : 0.24)), lineWidth: 0.85)
             } else {
-                // 3D Extruded Prism Note Bar aligned with the exact same vanishing point
                 let elev: CGFloat = (engine.view3D == .cockpit3D) ? 11.0 : 8.0
                 let tTL = cam.project(xAtStrike: x0, yElevPx: elev, z: zTail)
                 let tTR = cam.project(xAtStrike: x1, yElevPx: elev, z: zTail)
@@ -688,10 +621,8 @@ struct PianoRollCanvasView: View {
                     var side = Path(); side.move(to: pTL); side.addLine(to: tTL); side.addLine(to: tBL); side.addLine(to: pBL); side.closeSubpath()
                     ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45)))
                 }
-
                 var front = Path(); front.move(to: tBL); front.addLine(to: tBR); front.addLine(to: pBR); front.addLine(to: pBL); front.closeSubpath()
                 ctx.fill(front, with: .color(Color.lerp(col, Color(hex: 0x0C0E14), t: 0.30)))
-
                 var topFace = Path(); topFace.move(to: tTL); topFace.addLine(to: tTR); topFace.addLine(to: tBR); topFace.addLine(to: tBL); topFace.closeSubpath()
                 ctx.fill(topFace, with: .linearGradient(Gradient(colors: [col.opacity(0.80), Color.lerp(col, .white, t: isPlayingNow ? 0.40 : 0.16)]), startPoint: tTL, endPoint: tBL))
                 ctx.stroke(topFace, with: .color(.white.opacity(isPlayingNow ? 0.78 : 0.28)), lineWidth: 0.85)
@@ -699,7 +630,7 @@ struct PianoRollCanvasView: View {
         }
     }
 
-    // MARK: - 1:1 3D Bottom Piano Keyboard (Exact Android drawBottomPianoKeyboard3D)
+    // MARK: - 1:1 3D Bottom Piano Keyboard
     private func drawBottomPianoKeyboard3D(
         ctx: inout GraphicsContext,
         width: CGFloat, yStart: CGFloat, kbH: CGFloat,
@@ -711,14 +642,9 @@ struct PianoRollCanvasView: View {
         let maxWhiteTravel = frontLipH * 0.54
         let maxBlackTravel = frontLipH * 0.46
 
-        // Recessed keybed & grand-piano burgundy felt strip
-        ctx.fill(
-            Path(CGRect(x: 0, y: yStart, width: width, height: kbH)),
-            with: .linearGradient(Gradient(colors: [Color(hex: 0x090B10), Color(hex: 0x141822)]), startPoint: CGPoint(x: 0, y: yStart), endPoint: CGPoint(x: 0, y: yStart + kbH))
-        )
+        ctx.fill(Path(CGRect(x: 0, y: yStart, width: width, height: kbH)), with: .linearGradient(Gradient(colors: [Color(hex: 0x090B10), Color(hex: 0x141822)]), startPoint: CGPoint(x: 0, y: yStart), endPoint: CGPoint(x: 0, y: yStart + kbH)))
         ctx.fill(Path(CGRect(x: 0, y: yStart, width: width, height: 3.2)), with: .color(Color(hex: 0x3A1E24)))
 
-        // 1. White Keys Pass (100% collinear with MIDI lane edges via cam.projectKeyPoint)
         for p in lo...hi where !GmInstruments.isBlackKey(p) {
             guard let kr = keyRects[p] else { continue }
             let litCol = activeColors[p]
@@ -726,9 +652,7 @@ struct PianoRollCanvasView: View {
             let glowCol = litCol ?? LuminaColors.accentChampagne
             let travel = press * maxWhiteTravel
 
-            let bxL = kr.x + 0.7
-            let bxR = kr.x + kr.w - 0.7
-
+            let bxL = kr.x + 0.7; let bxR = kr.x + kr.w - 0.7
             let pBackL = cam.projectKeyPoint(xAtStrike: bxL, yElevPx: -travel * 0.15, dyBelowStrike: 3.0)
             let pBackR = cam.projectKeyPoint(xAtStrike: bxR, yElevPx: -travel * 0.15, dyBelowStrike: 3.0)
             let pFrontTopL = cam.projectKeyPoint(xAtStrike: bxL, yElevPx: -travel, dyBelowStrike: topDepthH)
@@ -738,11 +662,10 @@ struct PianoRollCanvasView: View {
 
             var topPoly = Path()
             topPoly.move(to: pBackL); topPoly.addLine(to: pBackR); topPoly.addLine(to: pFrontTopR); topPoly.addLine(to: pFrontTopL); topPoly.closeSubpath()
-
             let topStart = Color.lerp(Color(hex: 0xC8C6C0), glowCol.opacity(0.92), t: Double(press) * 0.82)
             let topMid = Color.lerp(Color(hex: 0xE7E5DF), Color.lerp(glowCol, Color(hex: 0xF2F0EA), t: 0.35), t: Double(press) * 0.72)
             let topEnd = Color.lerp(Color(hex: 0xDDDAD3), Color.lerp(glowCol, Color(hex: 0xE6E3DC), t: 0.45), t: Double(press) * 0.65)
-            ctx.fill(topPoly, with: .linearGradient(Gradient(colors: [topStart, topMid, topEnd]), startPoint: CGPoint(x: pBackL.x, y: pBackL.y), endPoint: CGPoint(x: pFrontTopL.x, y: pFrontTopL.y)))
+            ctx.fill(topPoly, with: .linearGradient(Gradient(colors: [topStart, topMid, topEnd]), startPoint: pBackL, endPoint: pFrontTopL))
             ctx.stroke(topPoly, with: .color(.white.opacity(0.22 * (1.0 - Double(press) * 0.4))), lineWidth: 0.75)
 
             var lipPoly = Path()
@@ -760,16 +683,11 @@ struct PianoRollCanvasView: View {
                 let r = kr.w * 0.85
                 ctx.fill(Path(ellipseIn: CGRect(x: (pBackL.x + pBackR.x) * 0.5 - r, y: pBackL.y + 4 - r, width: r * 2, height: r * 2)), with: .color(glowCol.opacity(0.34)))
             }
-
             if p % 12 == 0 && kr.w >= 11 {
-                let lbl = Text(GmInstruments.noteName(p))
-                    .font(.system(size: min(10.5, max(7.5, kr.w * 0.40)), weight: .semibold))
-                    .foregroundColor(press > 0.3 ? Color(hex: 0x151820) : Color(hex: 0x6B707B))
-                ctx.draw(lbl, at: CGPoint(x: (pFrontTopL.x + pFrontTopR.x) * 0.5, y: pFrontTopL.y - 7))
+                ctx.draw(Text(GmInstruments.noteName(p)).font(.system(size: min(10.5, max(7.5, kr.w * 0.40)), weight: .semibold)).foregroundColor(press > 0.3 ? Color(hex: 0x151820) : Color(hex: 0x6B707B)), at: CGPoint(x: (pFrontTopL.x + pFrontTopR.x) * 0.5, y: pFrontTopL.y - 7))
             }
         }
 
-        // 2. Raised 3D Black Keys Pass (ordered farthest-from-vanishing-point first)
         let blackDepthDy = topDepthH * 0.62
         let blackBaseElev = min(18.0, max(8.0, frontLipH * 0.62))
         let blackKeys = (lo...hi).filter { GmInstruments.isBlackKey($0) }.sorted { a, b in
@@ -785,11 +703,9 @@ struct PianoRollCanvasView: View {
             let glowCol = litCol ?? LuminaColors.accentChampagne
             let elev = max(2.5, blackBaseElev - press * maxBlackTravel)
 
-            let bxL = kr.x
-            let bxR = kr.x + kr.w
+            let bxL = kr.x; let bxR = kr.x + kr.w
             let topInset = kr.w * 0.11
-            let txL = bxL + topInset
-            let txR = bxR - topInset
+            let txL = bxL + topInset; let txR = bxR - topInset
 
             let baseBL = cam.projectKeyPoint(xAtStrike: bxL, yElevPx: 0, dyBelowStrike: 3.0)
             let baseBR = cam.projectKeyPoint(xAtStrike: bxR, yElevPx: 0, dyBelowStrike: 3.0)
@@ -804,33 +720,20 @@ struct PianoRollCanvasView: View {
             let shX = ((bxL + bxR) * 0.5 - cam.vx) * 0.012 + 2.5
             let shY = elev * 0.42
             var shPoly = Path()
-            shPoly.move(to: CGPoint(x: baseBL.x + shX, y: baseBL.y + 1))
-            shPoly.addLine(to: CGPoint(x: baseBR.x + shX, y: baseBR.y + 1))
-            shPoly.addLine(to: CGPoint(x: baseFR.x + shX, y: baseFR.y + shY))
-            shPoly.addLine(to: CGPoint(x: baseFL.x + shX, y: baseFL.y + shY))
-            shPoly.closeSubpath()
+            shPoly.move(to: CGPoint(x: baseBL.x + shX, y: baseBL.y + 1)); shPoly.addLine(to: CGPoint(x: baseBR.x + shX, y: baseBR.y + 1)); shPoly.addLine(to: CGPoint(x: baseFR.x + shX, y: baseFR.y + shY)); shPoly.addLine(to: CGPoint(x: baseFL.x + shX, y: baseFL.y + shY)); shPoly.closeSubpath()
             ctx.fill(shPoly, with: .color(.black.opacity(0.32)))
 
-            var leftWall = Path()
-            leftWall.move(to: baseBL); leftWall.addLine(to: topBL); leftWall.addLine(to: topFL); leftWall.addLine(to: baseFL); leftWall.closeSubpath()
+            var leftWall = Path(); leftWall.move(to: baseBL); leftWall.addLine(to: topBL); leftWall.addLine(to: topFL); leftWall.addLine(to: baseFL); leftWall.closeSubpath()
             ctx.fill(leftWall, with: .color(Color.lerp(Color(hex: 0x1F232C), glowCol.opacity(0.65), t: Double(press) * 0.55)))
 
-            var rightWall = Path()
-            rightWall.move(to: baseBR); rightWall.addLine(to: topBR); rightWall.addLine(to: topFR); rightWall.addLine(to: baseFR); rightWall.closeSubpath()
+            var rightWall = Path(); rightWall.move(to: baseBR); rightWall.addLine(to: topBR); rightWall.addLine(to: topFR); rightWall.addLine(to: baseFR); rightWall.closeSubpath()
             ctx.fill(rightWall, with: .color(Color.lerp(Color(hex: 0x12151C), glowCol.opacity(0.50), t: Double(press) * 0.55)))
 
-            var nose = Path()
-            nose.move(to: topFL); nose.addLine(to: topFR); nose.addLine(to: baseFR); nose.addLine(to: baseFL); nose.closeSubpath()
-            ctx.fill(nose, with: .linearGradient(Gradient(colors: [
-                Color.lerp(Color(hex: 0x2B303C), glowCol, t: Double(press) * 0.72),
-                Color.lerp(Color(hex: 0x0D0F14), Color.lerp(glowCol, Color(hex: 0x14171F), t: 0.45), t: Double(press) * 0.72)
-            ]), startPoint: topFL, endPoint: baseFL))
+            var nose = Path(); nose.move(to: topFL); nose.addLine(to: topFR); nose.addLine(to: baseFR); nose.addLine(to: baseFL); nose.closeSubpath()
+            ctx.fill(nose, with: .linearGradient(Gradient(colors: [Color.lerp(Color(hex: 0x2B303C), glowCol, t: Double(press) * 0.72), Color.lerp(Color(hex: 0x0D0F14), Color.lerp(glowCol, Color(hex: 0x14171F), t: 0.45), t: Double(press) * 0.72)]), startPoint: topFL, endPoint: baseFL))
 
-            var topFace = Path()
-            topFace.move(to: topBL); topFace.addLine(to: topBR); topFace.addLine(to: topFR); topFace.addLine(to: topFL); topFace.closeSubpath()
-            let topGrad = (press > 0.05)
-                ? Gradient(colors: [Color.lerp(Color(hex: 0x282C36), Color(hex: 0xF3F1EC), t: 0.85), Color.lerp(Color(hex: 0x161921), glowCol, t: 0.88)])
-                : Gradient(colors: [Color(hex: 0x2E3340), Color(hex: 0x181C24), Color(hex: 0x11141B)])
+            var topFace = Path(); topFace.move(to: topBL); topFace.addLine(to: topBR); topFace.addLine(to: topFR); topFace.addLine(to: topFL); topFace.closeSubpath()
+            let topGrad = (press > 0.05) ? Gradient(colors: [Color.lerp(Color(hex: 0x282C36), Color(hex: 0xF3F1EC), t: 0.85), Color.lerp(Color(hex: 0x161921), glowCol, t: 0.88)]) : Gradient(colors: [Color(hex: 0x2E3340), Color(hex: 0x181C24), Color(hex: 0x11141B)])
             ctx.fill(topFace, with: .linearGradient(topGrad, startPoint: topBL, endPoint: topFL))
 
             var specEdge = Path(); specEdge.move(to: topFL); specEdge.addLine(to: topFR)
@@ -838,7 +741,6 @@ struct PianoRollCanvasView: View {
         }
     }
 
-    // MARK: - 2D Flat Bottom Piano Keyboard
     private func drawBottomPianoKeyboard2D(
         ctx: inout GraphicsContext,
         width: CGFloat, yStart: CGFloat, kbH: CGFloat,
@@ -876,7 +778,7 @@ struct PianoRollCanvasView: View {
         }
     }
 
-    // MARK: - HORIZONTAL 2D/3D DAW MODE (100% Collinear Left 3D Keyboard + Flowing Notes!)
+    // MARK: - HORIZONTAL 2D/3D DAW MODE
     private func drawHorizontal(ctx: inout GraphicsContext, size: CGSize, wallSec: Double) {
         let now = engine.positionSec
         let usableH = max(80, size.height - bottomInset)
@@ -885,12 +787,8 @@ struct PianoRollCanvasView: View {
         let keyRects = buildHorizontalKeyRects(height: usableH, lo: lo, hi: hi)
         let lookahead = max(1.0, engine.lookaheadSec)
         let is3D = (engine.view3D != .flat2D)
-        let camH = Camera3DHorizontal.build(
-            width: size.width, usableH: usableH, playheadX: kbW,
-            view3D: engine.view3D, wallSec: wallSec, freeYaw: engine.freeYaw, freePitch: engine.freePitch
-        )
+        let camH = Camera3DHorizontal.build(width: size.width, usableH: usableH, playheadX: kbW, view3D: engine.view3D, wallSec: wallSec, freeYaw: engine.freeYaw, freePitch: engine.freePitch)
 
-        // Subtle perspective horizontal octave lines (100% collinear with left keyboard!)
         for p in lo...hi where p % 12 == 0 {
             if let kr = keyRects[p] {
                 var gp = Path()
@@ -924,14 +822,10 @@ struct PianoRollCanvasView: View {
                 let zTail = CGFloat(min(1.0, (n.endSec - now) / lookahead))
                 if zTail <= zHead + 0.001 { continue }
 
-                drawHorizontalNote(
-                    ctx: &ctx, y: kr.y, h: kr.h, zHead: zHead, zTail: zTail,
-                    camH: camH, is3D: is3D, col: col, isPlayingNow: isPlayingNow
-                )
+                drawHorizontalNote(ctx: &ctx, y: kr.y, h: kr.h, zHead: zHead, zTail: zTail, camH: camH, is3D: is3D, col: col, isPlayingNow: isPlayingNow)
             }
         }
 
-        // Emit horizontal strike sparks
         let currentActive = Set(activeColors.keys)
         if engine.enableParticles {
             for p in currentActive.subtracting(particleEngine.prevActivePitches) {
@@ -942,21 +836,13 @@ struct PianoRollCanvasView: View {
         }
         particleEngine.prevActivePitches = currentActive
 
-        // Playhead strike line
         var ph = Path(); ph.move(to: CGPoint(x: kbW, y: 0)); ph.addLine(to: CGPoint(x: kbW, y: usableH))
         ctx.stroke(ph, with: .color(LuminaColors.accentChampagne.opacity(0.75)), lineWidth: 2)
 
-        // Exact 3D/2D Left Vertical Piano Keyboard
         if is3D {
-            drawLeftPianoKeyboard3D(
-                ctx: &ctx, kbW: kbW, usableH: usableH, camH: camH,
-                lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors
-            )
+            drawLeftPianoKeyboard3D(ctx: &ctx, kbW: kbW, usableH: usableH, camH: camH, lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors)
         } else {
-            drawLeftPianoKeyboard2D(
-                ctx: &ctx, kbW: kbW, usableH: usableH,
-                lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors
-            )
+            drawLeftPianoKeyboard2D(ctx: &ctx, kbW: kbW, usableH: usableH, lo: lo, hi: hi, keyRects: keyRects, activeColors: activeColors)
         }
     }
 
@@ -965,10 +851,7 @@ struct PianoRollCanvasView: View {
         y: CGFloat, h: CGFloat, zHead: CGFloat, zTail: CGFloat,
         camH: Camera3DHorizontal, is3D: Bool, col: Color, isPlayingNow: Bool
     ) {
-        let y0 = y + 0.8
-        let y1 = y + h - 0.8
-        let cy = (y0 + y1) * 0.5
-
+        let y0 = y + 0.8; let y1 = y + h - 0.8; let cy = (y0 + y1) * 0.5
         let pTL = camH.project(yAtStrike: y0, xElevPx: 0, z: zHead)
         let pBL = camH.project(yAtStrike: y1, xElevPx: 0, z: zHead)
         let pTR = camH.project(yAtStrike: y0, xElevPx: 0, z: zTail)
@@ -978,11 +861,7 @@ struct PianoRollCanvasView: View {
             let pHead = camH.project(yAtStrike: cy, xElevPx: 0, z: zHead)
             let pTail = camH.project(yAtStrike: cy, xElevPx: 0, z: zTail)
             let hh = max(1.4, abs(pBL.y - pTL.y) * 0.42)
-            var needle = Path()
-            needle.move(to: CGPoint(x: pHead.x, y: pHead.y - hh))
-            needle.addLine(to: pTail)
-            needle.addLine(to: CGPoint(x: pHead.x, y: pHead.y + hh))
-            needle.closeSubpath()
+            var needle = Path(); needle.move(to: CGPoint(x: pHead.x, y: pHead.y - hh)); needle.addLine(to: pTail); needle.addLine(to: CGPoint(x: pHead.x, y: pHead.y + hh)); needle.closeSubpath()
             ctx.fill(needle, with: .linearGradient(Gradient(colors: [.white, col.opacity(0.82), .clear]), startPoint: pHead, endPoint: pTail))
             let r = max(2.2, hh * 1.1)
             if engine.enableGlow {
@@ -1007,34 +886,29 @@ struct PianoRollCanvasView: View {
                 var side = Path(); side.move(to: pTL); side.addLine(to: tTL); side.addLine(to: tTR); side.addLine(to: pTR); side.closeSubpath()
                 ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45)))
             }
-
             var front = Path(); front.move(to: tTL); front.addLine(to: tBL); front.addLine(to: pBL); front.addLine(to: pTL); front.closeSubpath()
             ctx.fill(front, with: .color(Color.lerp(col, Color(hex: 0x0C0E14), t: 0.30)))
-
             var topFace = Path(); topFace.move(to: tTL); topFace.addLine(to: tTR); topFace.addLine(to: tBR); topFace.addLine(to: tBL); topFace.closeSubpath()
             ctx.fill(topFace, with: .linearGradient(Gradient(colors: [Color.lerp(col, .white, t: isPlayingNow ? 0.38 : 0.14), col.opacity(0.78)]), startPoint: tTL, endPoint: tTR))
             ctx.stroke(topFace, with: .color(.white.opacity(isPlayingNow ? 0.75 : 0.25)), lineWidth: 0.75)
         }
     }
 
-    // MARK: - 1:1 3D Left Vertical Piano Keyboard (Exact Android drawLeftPianoKeyboard3D)
+    // MARK: - 1:1 3D Left Vertical Piano Keyboard (White Keys Full Length, Black Keys 62% Length)
     private func drawLeftPianoKeyboard3D(
         ctx: inout GraphicsContext,
         kbW: CGFloat, usableH: CGFloat, camH: Camera3DHorizontal,
         lo: Int, hi: Int, keyRects: [Int: (y: CGFloat, h: CGFloat)], activeColors: [Int: Color]
     ) {
-        let frontLipW = min(22.0, max(10.0, kbW * 0.22))
+        let frontLipW = min(20.0, max(10.0, kbW * 0.20))
         let topDepthW = kbW - frontLipW
         let maxWhiteTravel = frontLipW * 0.52
         let maxBlackTravel = frontLipW * 0.44
 
-        ctx.fill(
-            Path(CGRect(x: 0, y: 0, width: kbW, height: usableH)),
-            with: .linearGradient(Gradient(colors: [Color(hex: 0x141822), Color(hex: 0x090B10)]), startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: kbW, y: 0))
-        )
+        ctx.fill(Path(CGRect(x: 0, y: 0, width: kbW, height: usableH)), with: .linearGradient(Gradient(colors: [Color(hex: 0x141822), Color(hex: 0x090B10)]), startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: kbW, y: 0)))
         ctx.fill(Path(CGRect(x: kbW - 3.2, y: 0, width: 3.2, height: usableH)), with: .color(Color(hex: 0x3A1E24)))
 
-        // 1. White Keys
+        // 1. White Keys (Full Length: back=strikeLine -> front=left edge, spanning seamlessly behind adjacent black keys)
         for p in lo...hi where !GmInstruments.isBlackKey(p) {
             guard let kr = keyRects[p] else { continue }
             let litCol = activeColors[p]
@@ -1042,8 +916,10 @@ struct PianoRollCanvasView: View {
             let glowCol = litCol ?? LuminaColors.accentChampagne
             let travel = press * maxWhiteTravel
 
-            let byT = kr.y + 0.5
-            let byB = kr.y + kr.h - 0.5
+            let padTop: CGFloat = (p < hi && GmInstruments.isBlackKey(p + 1)) ? kr.h * 0.48 : 0.0
+            let padBot: CGFloat = (p > lo && GmInstruments.isBlackKey(p - 1)) ? kr.h * 0.48 : 0.0
+            let byT = kr.y - padTop + 0.5
+            let byB = kr.y + kr.h + padBot - 0.5
 
             let pBackT = camH.projectKeyPoint(yAtStrike: byT, xElevPx: -travel * 0.15, dxLeft: 3.0)
             let pBackB = camH.projectKeyPoint(yAtStrike: byB, xElevPx: -travel * 0.15, dxLeft: 3.0)
@@ -1052,28 +928,25 @@ struct PianoRollCanvasView: View {
             let pFrontEdgeT = CGPoint(x: 0, y: pFrontTopT.y)
             let pFrontEdgeB = CGPoint(x: 0, y: pFrontTopB.y)
 
-            var topPoly = Path()
-            topPoly.move(to: pBackT); topPoly.addLine(to: pBackB); topPoly.addLine(to: pFrontTopB); topPoly.addLine(to: pFrontTopT); topPoly.closeSubpath()
-
+            var topPoly = Path(); topPoly.move(to: pBackT); topPoly.addLine(to: pBackB); topPoly.addLine(to: pFrontTopB); topPoly.addLine(to: pFrontTopT); topPoly.closeSubpath()
             let startCol = Color.lerp(Color(hex: 0xC8C6C0), glowCol.opacity(0.92), t: Double(press) * 0.82)
             let midCol = Color.lerp(Color(hex: 0xE7E5DF), Color.lerp(glowCol, Color(hex: 0xF2F0EA), t: 0.35), t: Double(press) * 0.72)
             let endCol = Color.lerp(Color(hex: 0xDDDAD3), Color.lerp(glowCol, Color(hex: 0xE6E3DC), t: 0.45), t: Double(press) * 0.65)
             ctx.fill(topPoly, with: .linearGradient(Gradient(colors: [endCol, midCol, startCol]), startPoint: pFrontTopT, endPoint: pBackT))
             ctx.stroke(topPoly, with: .color(.white.opacity(0.22 * (1.0 - Double(press) * 0.4))), lineWidth: 0.7)
 
-            var lipPoly = Path()
-            lipPoly.move(to: pFrontTopT); lipPoly.addLine(to: pFrontTopB); lipPoly.addLine(to: pFrontEdgeB); lipPoly.addLine(to: pFrontEdgeT); lipPoly.closeSubpath()
+            var lipPoly = Path(); lipPoly.move(to: pFrontTopT); lipPoly.addLine(to: pFrontTopB); lipPoly.addLine(to: pFrontEdgeB); lipPoly.addLine(to: pFrontEdgeT); lipPoly.closeSubpath()
             let lipTop = Color.lerp(Color(hex: 0xB5B2AA), glowCol.opacity(0.78), t: Double(press) * 0.70)
             let lipBot = Color.lerp(Color(hex: 0x8E8B84), Color.lerp(glowCol, Color(hex: 0x282C36), t: 0.55), t: Double(press) * 0.70)
             ctx.fill(lipPoly, with: .linearGradient(Gradient(colors: [lipBot, lipTop]), startPoint: pFrontEdgeT, endPoint: pFrontTopT))
 
-            if p % 12 == 0 && kr.h >= 9 {
-                ctx.draw(Text(GmInstruments.noteName(p)).font(.system(size: min(9.5, kr.h * 0.72), weight: .bold)).foregroundColor(press > 0.3 ? Color(hex: 0x151820) : Color(hex: 0x5D6472)), at: CGPoint(x: (pFrontTopT.x + pBackT.x) * 0.52, y: (pFrontTopT.y + pFrontTopB.y) * 0.5))
+            if p % 12 == 0 && kr.h >= 8.5 {
+                ctx.draw(Text(GmInstruments.noteName(p)).font(.system(size: min(9.5, kr.h * 0.72), weight: .bold)).foregroundColor(press > 0.3 ? Color(hex: 0x151820) : Color(hex: 0x5D6472)), at: CGPoint(x: pFrontTopT.x + 12, y: (pFrontTopT.y + pFrontTopB.y) * 0.5))
             }
         }
 
-        // 2. Raised 3D Black Keys (sorted farthest-from-camH.vy first)
-        let blackDepthDx = topDepthW * 0.62
+        // 2. Raised 3D Black Keys (Shorter: 60% of white key length, anchored to strike line!)
+        let blackDepthDx = topDepthW * 0.60
         let blackBaseElev = min(15.0, max(6.0, frontLipW * 0.62))
         let blackKeys = (lo...hi).filter { GmInstruments.isBlackKey($0) }.sorted { a, b in
             let ya = keyRects[a].map { $0.y + $0.h * 0.5 } ?? 0
@@ -1088,11 +961,9 @@ struct PianoRollCanvasView: View {
             let glowCol = litCol ?? LuminaColors.accentChampagne
             let elev = max(2.0, blackBaseElev - press * maxBlackTravel)
 
-            let byT = kr.y
-            let byB = kr.y + kr.h
+            let byT = kr.y; let byB = kr.y + kr.h
             let topInset = kr.h * 0.12
-            let tyT = byT + topInset
-            let tyB = byB - topInset
+            let tyT = byT + topInset; let tyB = byB - topInset
 
             let baseBT = camH.projectKeyPoint(yAtStrike: byT, xElevPx: 0, dxLeft: 3.0)
             let baseBB = camH.projectKeyPoint(yAtStrike: byB, xElevPx: 0, dxLeft: 3.0)
@@ -1111,15 +982,10 @@ struct PianoRollCanvasView: View {
             ctx.fill(botWall, with: .color(Color.lerp(Color(hex: 0x12151C), glowCol.opacity(0.50), t: Double(press) * 0.55)))
 
             var nose = Path(); nose.move(to: topFT); nose.addLine(to: topFB); nose.addLine(to: baseFB); nose.addLine(to: baseFT); nose.closeSubpath()
-            ctx.fill(nose, with: .linearGradient(Gradient(colors: [
-                Color.lerp(Color(hex: 0x0D0F14), Color.lerp(glowCol, Color(hex: 0x14171F), t: 0.45), t: Double(press) * 0.72),
-                Color.lerp(Color(hex: 0x2B303C), glowCol, t: Double(press) * 0.72)
-            ]), startPoint: baseFT, endPoint: topFT))
+            ctx.fill(nose, with: .linearGradient(Gradient(colors: [Color.lerp(Color(hex: 0x0D0F14), Color.lerp(glowCol, Color(hex: 0x14171F), t: 0.45), t: Double(press) * 0.72), Color.lerp(Color(hex: 0x2B303C), glowCol, t: Double(press) * 0.72)]), startPoint: baseFT, endPoint: topFT))
 
             var topFace = Path(); topFace.move(to: topBT); topFace.addLine(to: topBB); topFace.addLine(to: topFB); topFace.addLine(to: topFT); topFace.closeSubpath()
-            let topGrad = (press > 0.05)
-                ? Gradient(colors: [Color.lerp(Color(hex: 0x161921), glowCol, t: 0.88), Color.lerp(Color(hex: 0x282C36), Color(hex: 0xF3F1EC), t: 0.85)])
-                : Gradient(colors: [Color(hex: 0x11141B), Color(hex: 0x181C24), Color(hex: 0x2E3340)])
+            let topGrad = (press > 0.05) ? Gradient(colors: [Color.lerp(Color(hex: 0x161921), glowCol, t: 0.88), Color.lerp(Color(hex: 0x282C36), Color(hex: 0xF3F1EC), t: 0.85)]) : Gradient(colors: [Color(hex: 0x11141B), Color(hex: 0x181C24), Color(hex: 0x2E3340)])
             ctx.fill(topFace, with: .linearGradient(topGrad, startPoint: topFT, endPoint: topBT))
 
             var specEdge = Path(); specEdge.move(to: topFT); specEdge.addLine(to: topFB)
@@ -1127,21 +993,34 @@ struct PianoRollCanvasView: View {
         }
     }
 
+    // MARK: - 2D Left Vertical Piano Keyboard (White Keys Full Length, Black Keys 60% Length on Right/Strike Side!)
     private func drawLeftPianoKeyboard2D(
         ctx: inout GraphicsContext,
         kbW: CGFloat, usableH: CGFloat,
         lo: Int, hi: Int, keyRects: [Int: (y: CGFloat, h: CGFloat)], activeColors: [Int: Color]
     ) {
         ctx.fill(Path(CGRect(x: 0, y: 0, width: kbW, height: usableH)), with: .color(Color(hex: 0x0B0D13)))
-        for p in lo...hi {
+
+        // 1. White Keys (Full Width = kbW, spanning seamlessly behind black keys)
+        for p in lo...hi where !GmInstruments.isBlackKey(p) {
             guard let kr = keyRects[p] else { continue }
-            let isBlk = GmInstruments.isBlackKey(p)
             let lit = activeColors[p]
-            let rect = CGRect(x: 0, y: kr.y + 0.4, width: isBlk ? kbW * 0.64 : kbW - 1, height: max(2, kr.h - 0.8))
-            ctx.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(lit ?? (isBlk ? Color(hex: 0x1A1E28) : Color(hex: 0xE6E4DE))))
+            let padTop: CGFloat = (p < hi && GmInstruments.isBlackKey(p + 1)) ? kr.h * 0.48 : 0.0
+            let padBot: CGFloat = (p > lo && GmInstruments.isBlackKey(p - 1)) ? kr.h * 0.48 : 0.0
+            let rect = CGRect(x: 0, y: kr.y - padTop + 0.5, width: kbW - 1, height: max(2, kr.h + padTop + padBot - 1.0))
+            ctx.fill(Path(roundedRect: rect, cornerRadius: 2.5), with: .color(lit ?? Color(hex: 0xE8E6E0)))
             if p % 12 == 0 && kr.h >= 8.5 {
-                ctx.draw(Text(GmInstruments.noteName(p)).font(.system(size: min(9, kr.h * 0.72), weight: .bold)).foregroundColor(Color(hex: 0x4A4E58)), at: CGPoint(x: kbW - 14, y: rect.midY))
+                ctx.draw(Text(GmInstruments.noteName(p)).font(.system(size: min(9, kr.h * 0.72), weight: .bold)).foregroundColor(Color(hex: 0x4A4E58)), at: CGPoint(x: 14, y: rect.midY))
             }
+        }
+
+        // 2. Black Keys (60% Length, anchored to the RIGHT strike-line side!)
+        let blkW = kbW * 0.60
+        for p in lo...hi where GmInstruments.isBlackKey(p) {
+            guard let kr = keyRects[p] else { continue }
+            let lit = activeColors[p]
+            let rect = CGRect(x: kbW - blkW, y: kr.y + 0.5, width: blkW, height: max(2, kr.h - 1.0))
+            ctx.fill(Path(roundedRect: rect, cornerRadius: 2.5), with: .color(lit ?? Color(hex: 0x161922)))
         }
     }
 

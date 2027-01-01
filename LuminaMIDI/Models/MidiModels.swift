@@ -172,3 +172,12 @@ struct SavedAudioTrackRecord: Codable, Equatable {
     let muted: Bool
     let solo: Bool
 }
+
+struct SavedTrackInstrumentRecord: Codable, Equatable {
+    let trackIndex: Int
+    let sfFileName: String // empty string means default SoundFont
+    let sfName: String
+    let bank: Int
+    let program: Int
+    let instrumentName: String
+}

@@ -53,8 +53,8 @@ extension Color {
 
 struct FrostedGlassModifier: ViewModifier {
     var cornerRadius: CGFloat = 20
-    var topAlpha: Double = 0.58
-    var bottomAlpha: Double = 0.74
+    var topAlpha: Double = 0.36
+    var bottomAlpha: Double = 0.52
     var accent: Color? = nil
 
     func body(content: Content) -> some View {
@@ -66,11 +66,19 @@ struct FrostedGlassModifier: ViewModifier {
                     shape.fill(
                         LinearGradient(
                             colors: [
-                                Color(hex: 0x282E3D, alpha: topAlpha),
-                                Color(hex: 0x181C26, alpha: bottomAlpha)
+                                Color(hex: 0x2B3345, alpha: topAlpha * 0.72),
+                                Color(hex: 0x141822, alpha: bottomAlpha * 0.76)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
+                        )
+                    )
+                    // Subtle liquid glass top specular reflection
+                    shape.fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.14), Color.white.opacity(0.02), .clear],
+                            startPoint: .top,
+                            endPoint: .center
                         )
                     )
                 }
@@ -79,14 +87,15 @@ struct FrostedGlassModifier: ViewModifier {
                 shape.stroke(
                     LinearGradient(
                         colors: accent != nil
-                            ? [accent!.opacity(0.62), accent!.opacity(0.22)]
-                            : [Color.white.opacity(0.24), Color.white.opacity(0.08), Color.white.opacity(0.04)],
+                            ? [accent!.opacity(0.70), accent!.opacity(0.22)]
+                            : [Color.white.opacity(0.32), Color.white.opacity(0.10), Color.white.opacity(0.05)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 0.9
+                    lineWidth: 0.95
                 )
             )
+            .shadow(color: .black.opacity(0.28), radius: 14, x: 0, y: 6)
             .clipShape(shape)
     }
 }
