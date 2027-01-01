@@ -6,8 +6,9 @@ import UIKit
 
 final class IOSAudioEngine: ObservableObject {
     static let sampleRate: Double = 44100.0
+    static let liveBassCh: Int32 = 28
     static let livePianoCh: Int32 = 29
-    static let livePluckCh: Int32 = 30
+    static let liveGuitarCh: Int32 = 30
     static let liveDrumCh: Int32 = 31
 
     private let synth = LuminaSynthBridge.shared()
@@ -369,7 +370,8 @@ final class IOSAudioEngine: ObservableObject {
         let pBank = Int32(pianoTrack?.bank ?? 0)
         let pProg = Int32(pianoTrack?.program ?? 0)
         synth.configureChannel(Self.livePianoCh, isPercussion: false, bank: pBank, program: pProg, sfId: pSfId)
-        synth.configureChannel(Self.livePluckCh, isPercussion: false, bank: 0, program: 25, sfId: defaultSfId)
+        synth.configureChannel(Self.liveGuitarCh, isPercussion: false, bank: 0, program: 25, sfId: defaultSfId)
+        synth.configureChannel(Self.liveBassCh, isPercussion: false, bank: 0, program: 33, sfId: defaultSfId)
         synth.configureChannel(Self.liveDrumCh, isPercussion: true, bank: 128, program: 0, sfId: defaultSfId)
     }
 
@@ -465,11 +467,7 @@ final class IOSAudioEngine: ObservableObject {
                 if self.rtAbEnabled, let a = self.rtAbStartSec, let b = self.rtAbEndSec, b > a + 0.3, nextPos >= b {
                     self.rtPositionSec = a
                     self.synth.allNotesOffImmediate(true)
-                    if let song = self.rtSong {
-                        var idx = 0
-                        while idx < song.events.count && song.events[idx].timeSec < a { idx += 1 }
-                        self.eventIndex = idx
-                    }
+                    self.restoreChannelControllersLocked(upTo: a)
                 } else {
                     self.rtPositionSec = nextPos
                     if nextPos >= self.rtDurationSec {
@@ -918,16 +916,41 @@ final class IOSAudioEngine: ObservableObject {
         isPlaying = nowPlaying
     }
 
+    private func restoreChannelControllersLocked(upTo targetSec: Double) {
+        // Reset pitch bend to center (8192) & sustain off on all song channels to prevent stuck bend ("跑音")
+        for ch in 0..<28 {
+            synth.sendPitchBendCh(Int32(ch), value14: 8192)
+            synth.sendControlChangeCh(Int32(ch), cc: 64, value: 0)
+            synth.sendControlChangeCh(Int32(ch), cc: 1, value: 0)
+        }
+        guard let song = rtSong else { return }
+        var idx = 0
+        while idx < song.events.count && song.events[idx].timeSec < targetSec {
+            let ev = song.events[idx]
+            switch ev.type {
+            case .pitchBend:
+                synth.sendPitchBendCh(Int32(ev.virtualChannel), value14: Int32(ev.data1))
+            case .controlChange:
+                if ev.data1 == 0 || ev.data1 == 6 || ev.data1 == 7 || ev.data1 == 10 || ev.data1 == 11 || ev.data1 == 100 || ev.data1 == 101 {
+                    synth.sendControlChangeCh(Int32(ev.virtualChannel), cc: Int32(ev.data1), value: Int32(ev.data2))
+                }
+            case .programChange:
+                if !rtTracks.indices.contains(ev.trackIndex) || !rtTracks[ev.trackIndex].programOverridden {
+                    synth.sendProgramChangeCh(Int32(ev.virtualChannel), bank: ev.isPercussion ? 128 : 0, program: Int32(ev.data1))
+                }
+            default: break
+            }
+            idx += 1
+        }
+        eventIndex = idx
+    }
+
     func seek(to sec: Double) {
         lock.lock()
         let clamped = max(0.0, min(sec, rtDurationSec))
         rtPositionSec = clamped
         synth.allNotesOffImmediate(true)
-        if let song = rtSong {
-            var idx = 0
-            while idx < song.events.count && song.events[idx].timeSec < clamped { idx += 1 }
-            eventIndex = idx
-        }
+        restoreChannelControllersLocked(upTo: clamped)
         lock.unlock()
         positionSec = clamped
     }
@@ -1023,10 +1046,10 @@ final class IOSAudioEngine: ObservableObject {
     func manualPluckNote(pitch: Int, isBass: Bool) {
         if !avEngine.isRunning { try? avEngine.start() }
         let p = max(0, min(127, pitch))
-        synth.sendProgramChangeCh(Self.livePluckCh, bank: 0, program: isBass ? 33 : 25)
-        synth.noteStartCh(Self.livePluckCh, key: Int32(p), velocity: 108)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            self?.synth.noteStopCh(Self.livePluckCh, key: Int32(p))
+        let ch = isBass ? Self.liveBassCh : Self.liveGuitarCh
+        synth.noteStartCh(ch, key: Int32(p), velocity: 112)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+            self?.synth.noteStopCh(ch, key: Int32(p))
         }
     }
 

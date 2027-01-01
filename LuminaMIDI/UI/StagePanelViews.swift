@@ -1,4 +1,67 @@
 import SwiftUI
+import UIKit
+
+// Instant touch-down overlay for Guitar & Bass fretboards:
+// Fires immediately on the lightest finger contact (0ms wait) WITHOUT blocking ScrollView vertical scrolling!
+private struct InstantFretTouchOverlay: UIViewRepresentable {
+    var onTouchDown: (CGPoint, CGSize) -> Void
+
+    func makeUIView(context: Context) -> InstantFretTouchUIView {
+        let v = InstantFretTouchUIView()
+        v.backgroundColor = .clear
+        v.onTouchDown = onTouchDown
+        return v
+    }
+
+    func updateUIView(_ uiView: InstantFretTouchUIView, context: Context) {
+        uiView.onTouchDown = onTouchDown
+    }
+}
+
+private final class InstantFretTouchUIView: UIView, UIGestureRecognizerDelegate {
+    var onTouchDown: ((CGPoint, CGSize) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let gr = InstantDownRecognizer(target: self, action: #selector(handleDown(_:)))
+        gr.cancelsTouchesInView = false
+        gr.delaysTouchesBegan = false
+        gr.delegate = self
+        addGestureRecognizer(gr)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func handleDown(_ gr: InstantDownRecognizer) {
+        if gr.state == .began {
+            onTouchDown?(gr.location(in: self), bounds.size)
+        }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+
+private final class InstantDownRecognizer: UIGestureRecognizer {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        state = .began
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        state = .ended
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        state = .ended
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        state = .cancelled
+    }
+}
+
 
 struct StagePanelContainer: View {
     @EnvironmentObject var engine: IOSAudioEngine
@@ -385,12 +448,13 @@ struct SingleTrackFretboardCard: View {
             .padding(.horizontal, 6)
 
             GeometryReader { geo in
-                Canvas { ctx, size in
-                    drawFretboard(ctx: &ctx, size: size, activeNotes: activeNotes)
-                }
-                .contentShape(Rectangle())
-                .onTapGesture(coordinateSpace: .local) { loc in
-                    handleFretTap(location: loc, size: geo.size)
+                ZStack {
+                    Canvas { ctx, size in
+                        drawFretboard(ctx: &ctx, size: size, activeNotes: activeNotes)
+                    }
+                    InstantFretTouchOverlay { loc, sz in
+                        handleFretTap(location: loc, size: sz)
+                    }
                 }
             }
         }

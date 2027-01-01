@@ -28,7 +28,7 @@ struct ContentView: View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
             let isWide = (hSizeClass == .regular) || isLandscape
-            let dockReserve: CGFloat = isLandscape ? 114 : 116
+            let dockReserve: CGFloat = isLandscape ? 102 : 104
             let sidePad: CGFloat = isWide ? 14 : 10
 
             ZStack {
@@ -155,7 +155,7 @@ struct ContentView: View {
                         }
                     )
                     .padding(.horizontal, sidePad)
-                    .padding(.bottom, isLandscape ? 2 : 6)
+                    .padding(.bottom, isLandscape ? 0 : 2)
                 }
 
                 // Layer 6: Jump-to-Time Modal

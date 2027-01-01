@@ -502,6 +502,7 @@ struct PianoRollCanvasView: View {
         var activeColors: [Int: Color] = [:]
         for p in engine.manualPressedKeys { activeColors[p] = LuminaColors.accentChampagne }
 
+        let anyMidiSolo = engine.tracks.contains { $0.solo }
         if let song = engine.song {
             let winEnd = now + lookahead
             let firstIdx = binarySearchStart(notes: song.notes, minTime: now - 4.0)
@@ -510,7 +511,11 @@ struct PianoRollCanvasView: View {
                 if n.startSec > winEnd { break }
                 if n.endSec < now - 0.06 || n.isPercussion { continue }
                 if n.pitch < lo || n.pitch > hi { continue }
-                if engine.tracks.indices.contains(n.trackIndex), !engine.tracks[n.trackIndex].visible { continue }
+                if engine.tracks.indices.contains(n.trackIndex) {
+                    let tr = engine.tracks[n.trackIndex]
+                    if !tr.visible { continue }
+                    if anyMidiSolo && !tr.solo { continue }
+                }
                 guard let kr = keyRects[n.pitch] else { continue }
 
                 let col = engine.tracks.indices.contains(n.trackIndex)
@@ -615,7 +620,7 @@ struct PianoRollCanvasView: View {
 
         case .meteor:
             var quad = Path(); quad.move(to: pTL); quad.addLine(to: pTR); quad.addLine(to: pBR); quad.addLine(to: pBL); quad.closeSubpath()
-            ctx.fill(quad, with: .linearGradient(Gradient(colors: [col.opacity(0.06), col.opacity(0.72), Color.white.opacity(0.95)]), startPoint: pTL, endPoint: pBL))
+            ctx.fill(quad, with: .linearGradient(Gradient(colors: [col.opacity(0.03), col.opacity(0.46), Color.white.opacity(0.78)]), startPoint: pTL, endPoint: pBL))
             let pHead = CGPoint(x: (pBL.x + pBR.x) * 0.5, y: pBL.y)
             let r = max(3.5, (pBR.x - pBL.x) * 0.58)
             if engine.enableGlow {
@@ -627,7 +632,7 @@ struct PianoRollCanvasView: View {
             if !is3D {
                 let rect = CGRect(x: pTL.x, y: pTL.y, width: max(2, pTR.x - pTL.x), height: max(3, pBL.y - pTL.y))
                 let cr: CGFloat = (engine.noteBarStyle == .rounded) ? min(rect.width * 0.45, 7.0) : 1.5
-                ctx.fill(Path(roundedRect: rect, cornerRadius: cr), with: .linearGradient(Gradient(colors: [col.opacity(0.76), Color.lerp(col, .white, t: isPlayingNow ? 0.35 : 0.12)]), startPoint: pTL, endPoint: pBL))
+                ctx.fill(Path(roundedRect: rect, cornerRadius: cr), with: .linearGradient(Gradient(colors: [col.opacity(0.44), Color.lerp(col, .white, t: isPlayingNow ? 0.30 : 0.10).opacity(isPlayingNow ? 0.68 : 0.54)]), startPoint: pTL, endPoint: pBL))
                 ctx.stroke(Path(roundedRect: rect, cornerRadius: cr), with: .color(.white.opacity(isPlayingNow ? 0.75 : 0.24)), lineWidth: 0.85)
             } else {
                 let elev: CGFloat = (engine.view3D == .cockpit3D) ? 11.0 : 8.0
@@ -638,15 +643,15 @@ struct PianoRollCanvasView: View {
 
                 if cx < cam.vx {
                     var side = Path(); side.move(to: pTR); side.addLine(to: tTR); side.addLine(to: tBR); side.addLine(to: pBR); side.closeSubpath()
-                    ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45)))
+                    ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45).opacity(0.50)))
                 } else {
                     var side = Path(); side.move(to: pTL); side.addLine(to: tTL); side.addLine(to: tBL); side.addLine(to: pBL); side.closeSubpath()
-                    ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45)))
+                    ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45).opacity(0.50)))
                 }
                 var front = Path(); front.move(to: tBL); front.addLine(to: tBR); front.addLine(to: pBR); front.addLine(to: pBL); front.closeSubpath()
-                ctx.fill(front, with: .color(Color.lerp(col, Color(hex: 0x0C0E14), t: 0.30)))
+                ctx.fill(front, with: .color(Color.lerp(col, Color(hex: 0x0C0E14), t: 0.30).opacity(0.56)))
                 var topFace = Path(); topFace.move(to: tTL); topFace.addLine(to: tTR); topFace.addLine(to: tBR); topFace.addLine(to: tBL); topFace.closeSubpath()
-                ctx.fill(topFace, with: .linearGradient(Gradient(colors: [col.opacity(0.80), Color.lerp(col, .white, t: isPlayingNow ? 0.40 : 0.16)]), startPoint: tTL, endPoint: tBL))
+                ctx.fill(topFace, with: .linearGradient(Gradient(colors: [col.opacity(0.46), Color.lerp(col, .white, t: isPlayingNow ? 0.35 : 0.14).opacity(isPlayingNow ? 0.72 : 0.56)]), startPoint: tTL, endPoint: tBL))
                 ctx.stroke(topFace, with: .color(.white.opacity(isPlayingNow ? 0.78 : 0.28)), lineWidth: 0.85)
             }
         }
@@ -823,6 +828,7 @@ struct PianoRollCanvasView: View {
         var activeColors: [Int: Color] = [:]
         for p in engine.manualPressedKeys { activeColors[p] = LuminaColors.accentChampagne }
 
+        let anyMidiSolo = engine.tracks.contains { $0.solo }
         if let song = engine.song {
             let winEnd = now + lookahead
             let firstIdx = binarySearchStart(notes: song.notes, minTime: now - 4.0)
@@ -831,7 +837,11 @@ struct PianoRollCanvasView: View {
                 if n.startSec > winEnd { break }
                 if n.endSec < now - 0.06 || n.isPercussion { continue }
                 if n.pitch < lo || n.pitch > hi { continue }
-                if engine.tracks.indices.contains(n.trackIndex), !engine.tracks[n.trackIndex].visible { continue }
+                if engine.tracks.indices.contains(n.trackIndex) {
+                    let tr = engine.tracks[n.trackIndex]
+                    if !tr.visible { continue }
+                    if anyMidiSolo && !tr.solo { continue }
+                }
                 guard let kr = keyRects[n.pitch] else { continue }
 
                 let col = engine.tracks.indices.contains(n.trackIndex)
@@ -892,7 +902,7 @@ struct PianoRollCanvasView: View {
             ctx.fill(Path(ellipseIn: CGRect(x: pHead.x - r * 0.7, y: pHead.y - r * 0.7, width: r * 1.4, height: r * 1.4)), with: .color(.white))
         } else if !is3D {
             var quad = Path(); quad.move(to: pTL); quad.addLine(to: pTR); quad.addLine(to: pBR); quad.addLine(to: pBL); quad.closeSubpath()
-            ctx.fill(quad, with: .color(col.opacity(isPlayingNow ? 0.96 : 0.84)))
+            ctx.fill(quad, with: .color(col.opacity(isPlayingNow ? 0.68 : 0.50)))
             ctx.stroke(quad, with: .color(.white.opacity(0.25)), lineWidth: 0.7)
         } else {
             let elev: CGFloat = (engine.view3D == .cockpit3D) ? 10.0 : 7.0
@@ -903,15 +913,15 @@ struct PianoRollCanvasView: View {
 
             if cy < camH.vy {
                 var side = Path(); side.move(to: pBL); side.addLine(to: tBL); side.addLine(to: tBR); side.addLine(to: pBR); side.closeSubpath()
-                ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45)))
+                ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45).opacity(0.50)))
             } else {
                 var side = Path(); side.move(to: pTL); side.addLine(to: tTL); side.addLine(to: tTR); side.addLine(to: pTR); side.closeSubpath()
-                ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45)))
+                ctx.fill(side, with: .color(Color.lerp(col, Color(hex: 0x0A0C11), t: 0.45).opacity(0.50)))
             }
             var front = Path(); front.move(to: tTL); front.addLine(to: tBL); front.addLine(to: pBL); front.addLine(to: pTL); front.closeSubpath()
-            ctx.fill(front, with: .color(Color.lerp(col, Color(hex: 0x0C0E14), t: 0.30)))
+            ctx.fill(front, with: .color(Color.lerp(col, Color(hex: 0x0C0E14), t: 0.30).opacity(0.56)))
             var topFace = Path(); topFace.move(to: tTL); topFace.addLine(to: tTR); topFace.addLine(to: tBR); topFace.addLine(to: tBL); topFace.closeSubpath()
-            ctx.fill(topFace, with: .linearGradient(Gradient(colors: [Color.lerp(col, .white, t: isPlayingNow ? 0.38 : 0.14), col.opacity(0.78)]), startPoint: tTL, endPoint: tTR))
+            ctx.fill(topFace, with: .linearGradient(Gradient(colors: [Color.lerp(col, .white, t: isPlayingNow ? 0.35 : 0.12).opacity(isPlayingNow ? 0.70 : 0.54), col.opacity(0.44)]), startPoint: tTL, endPoint: tTR))
             ctx.stroke(topFace, with: .color(.white.opacity(isPlayingNow ? 0.75 : 0.25)), lineWidth: 0.75)
         }
     }

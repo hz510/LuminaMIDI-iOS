@@ -271,7 +271,7 @@ struct BottomGlassTransportDock: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 6)
         .frostedGlass(cornerRadius: 22, topAlpha: 0.15, bottomAlpha: 0.26)
     }
 }
