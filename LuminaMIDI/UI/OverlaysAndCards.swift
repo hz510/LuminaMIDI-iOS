@@ -88,7 +88,7 @@ struct TopGlassHeader: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .frostedGlass(cornerRadius: 18, topAlpha: 0.56, bottomAlpha: 0.70)
+        .frostedGlass(cornerRadius: 18, topAlpha: 0.14, bottomAlpha: 0.24)
     }
 }
 
@@ -272,7 +272,7 @@ struct BottomGlassTransportDock: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .frostedGlass(cornerRadius: 22, topAlpha: 0.60, bottomAlpha: 0.76)
+        .frostedGlass(cornerRadius: 22, topAlpha: 0.15, bottomAlpha: 0.26)
     }
 }
 

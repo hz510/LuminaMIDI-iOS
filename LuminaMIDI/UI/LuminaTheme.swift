@@ -53,8 +53,8 @@ extension Color {
 
 struct FrostedGlassModifier: ViewModifier {
     var cornerRadius: CGFloat = 20
-    var topAlpha: Double = 0.36
-    var bottomAlpha: Double = 0.52
+    var topAlpha: Double = 0.14
+    var bottomAlpha: Double = 0.24
     var accent: Color? = nil
 
     func body(content: Content) -> some View {
@@ -62,21 +62,20 @@ struct FrostedGlassModifier: ViewModifier {
         content
             .background(
                 ZStack {
-                    shape.fill(.ultraThinMaterial)
                     shape.fill(
                         LinearGradient(
                             colors: [
-                                Color(hex: 0x2B3345, alpha: topAlpha * 0.72),
-                                Color(hex: 0x141822, alpha: bottomAlpha * 0.76)
+                                Color(hex: 0x1E2433, alpha: topAlpha),
+                                Color(hex: 0x0E121B, alpha: bottomAlpha)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
-                    // Subtle liquid glass top specular reflection
+                    // Crisp liquid-glass top specular sheen
                     shape.fill(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.14), Color.white.opacity(0.02), .clear],
+                            colors: [Color.white.opacity(0.13), Color.white.opacity(0.02), .clear],
                             startPoint: .top,
                             endPoint: .center
                         )
@@ -87,15 +86,15 @@ struct FrostedGlassModifier: ViewModifier {
                 shape.stroke(
                     LinearGradient(
                         colors: accent != nil
-                            ? [accent!.opacity(0.70), accent!.opacity(0.22)]
-                            : [Color.white.opacity(0.32), Color.white.opacity(0.10), Color.white.opacity(0.05)],
+                            ? [accent!.opacity(0.72), accent!.opacity(0.24)]
+                            : [Color.white.opacity(0.36), Color.white.opacity(0.12), Color.white.opacity(0.06)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
                     lineWidth: 0.95
                 )
             )
-            .shadow(color: .black.opacity(0.28), radius: 14, x: 0, y: 6)
+            .shadow(color: .black.opacity(0.20), radius: 12, x: 0, y: 5)
             .clipShape(shape)
     }
 }
@@ -136,7 +135,7 @@ struct GlassChipModifier: ViewModifier {
 }
 
 extension View {
-    func frostedGlass(cornerRadius: CGFloat = 20, topAlpha: Double = 0.58, bottomAlpha: Double = 0.74, accent: Color? = nil) -> some View {
+    func frostedGlass(cornerRadius: CGFloat = 20, topAlpha: Double = 0.14, bottomAlpha: Double = 0.24, accent: Color? = nil) -> some View {
         modifier(FrostedGlassModifier(cornerRadius: cornerRadius, topAlpha: topAlpha, bottomAlpha: bottomAlpha, accent: accent))
     }
 

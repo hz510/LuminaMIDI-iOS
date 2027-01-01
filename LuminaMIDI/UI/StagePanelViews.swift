@@ -52,28 +52,60 @@ struct StagePanelContainer: View {
             .padding(.bottom, 8)
         }
         .frame(height: panelH)
-        .frostedGlass(cornerRadius: 18, topAlpha: 0.56, bottomAlpha: 0.72)
+        .frostedGlass(cornerRadius: 18, topAlpha: 0.14, bottomAlpha: 0.24)
     }
 }
 
 // MARK: - 1. Grand Staff Notation View (Key Signature Glyphs + Barlines + Rhythm Types!)
 struct StaffNotationStageView: View {
     @EnvironmentObject var engine: IOSAudioEngine
+    @State private var selectedTrackId: Int? = nil // nil = 总谱 (Full Score)
+
+    private var melodicTracks: [MidiTrackInfo] {
+        engine.tracks.filter { !$0.isPercussion }
+    }
 
     var body: some View {
         let keyName = engine.song?.keySignature.displayName ?? "C 大调"
         let tsNum = engine.song?.timeSigNum ?? 4
         let tsDen = engine.song?.timeSigDen ?? 4
 
-        VStack(spacing: 2) {
-            HStack {
-                Text("实时五线谱 · \(keyName) · \(tsNum)/\(tsDen)")
-                    .font(.system(size: 11, weight: .semibold))
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Text("\(keyName) · \(tsNum)/\(tsDen)")
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundColor(LuminaColors.accentChampagne)
-                Spacer()
-                Text("全/二分/四分/八分/十六分音符")
-                    .font(.system(size: 9.5))
-                    .foregroundColor(LuminaColors.textSecondary)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        Button(action: { selectedTrackId = nil }) {
+                            Text("总谱")
+                                .font(.system(size: 10, weight: selectedTrackId == nil ? .semibold : .regular))
+                                .foregroundColor(selectedTrackId == nil ? LuminaColors.accentChampagne : LuminaColors.textSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .glassChip(cornerRadius: 7, active: selectedTrackId == nil, accent: LuminaColors.accentChampagne)
+                        }
+                        .buttonStyle(.plain)
+
+                        ForEach(melodicTracks) { tr in
+                            let sel = (selectedTrackId == tr.id)
+                            Button(action: { selectedTrackId = tr.id }) {
+                                HStack(spacing: 4) {
+                                    Circle().fill(tr.color).frame(width: 6, height: 6)
+                                    Text(tr.name)
+                                        .font(.system(size: 10, weight: sel ? .semibold : .regular))
+                                        .foregroundColor(sel ? tr.color : LuminaColors.textSecondary)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .glassChip(cornerRadius: 7, active: sel, accent: tr.color)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
             }
             .padding(.horizontal, 6)
 
@@ -162,7 +194,11 @@ struct StaffNotationStageView: View {
         for n in song.notes {
             if n.startSec > now + windowSec { break }
             if n.endSec < now - 0.6 || n.isPercussion { continue }
-            if engine.tracks.indices.contains(n.trackIndex), !engine.tracks[n.trackIndex].visible { continue }
+            if let selId = selectedTrackId {
+                if n.trackIndex != selId { continue }
+            } else if engine.tracks.indices.contains(n.trackIndex), !engine.tracks[n.trackIndex].visible {
+                continue
+            }
 
             let nx = playX + CGFloat(n.startSec - now) * pxPerSec
             if nx < keySigEndX + 6 || nx > size.width - 8 { continue }
@@ -387,7 +423,7 @@ struct SingleTrackFretboardCard: View {
         ctx.fill(
             Path(roundedRect: boardRect, cornerRadius: 8),
             with: .linearGradient(
-                Gradient(colors: [Color(hex: 0x1D1917), Color(hex: 0x12141C)]),
+                Gradient(colors: [Color(hex: 0x1D1917, alpha: 0.36), Color(hex: 0x12141C, alpha: 0.44)]),
                 startPoint: CGPoint(x: nutX, y: topY),
                 endPoint: CGPoint(x: nutX, y: topY + boardH)
             )

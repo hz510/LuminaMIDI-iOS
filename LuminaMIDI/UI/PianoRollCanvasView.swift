@@ -278,6 +278,7 @@ struct PianoRollCanvasView: View {
     @State private var particleEngine = RollParticleEngine()
     @State private var dragStartYaw: Double = 0.0
     @State private var dragStartPitch: Double = 0.45
+    @State private var pinchStartZoom: CGFloat = 1.0
 
     private static let rayCos: [CGFloat] = (0..<16).map { CGFloat(cos(Double($0) * .pi / 8.0)) }
     private static let raySin: [CGFloat] = (0..<16).map { CGFloat(sin(Double($0) * .pi / 8.0)) }
@@ -329,11 +330,17 @@ struct PianoRollCanvasView: View {
                         onOrbitDrag: { delta, ended in
                             if ended {
                                 dragStartYaw = engine.freeYaw; dragStartPitch = engine.freePitch
-                            } else if engine.view3D == .free3D && engine.manualPressedKeys.isEmpty {
-                                let dx = Double(delta.x) / Double(max(1, size.width))
-                                let dy = Double(delta.y) / Double(max(1, size.height))
-                                engine.freeYaw = max(-0.65, min(0.65, dragStartYaw + dx * 1.1))
-                                engine.freePitch = max(0.05, min(1.0, dragStartPitch + dy * 0.85))
+                            } else if engine.manualPressedKeys.isEmpty {
+                                if engine.view3D == .free3D {
+                                    let dx = Double(delta.x) / Double(max(1, size.width))
+                                    let dy = Double(delta.y) / Double(max(1, size.height))
+                                    engine.freeYaw = max(-0.65, min(0.65, dragStartYaw + dx * 1.1))
+                                    engine.freePitch = max(0.05, min(1.0, dragStartPitch + dy * 0.85))
+                                } else if engine.keyZoom > 1.02 {
+                                    let span = max(1, engine.rollMode == .waterfall ? size.width : size.height)
+                                    let d = (engine.rollMode == .waterfall ? -delta.x : -delta.y) / (span * engine.keyZoom)
+                                    engine.keyPanFraction = max(0.0, min(1.0, engine.keyPanFraction + d * 0.08))
+                                }
                             }
                         },
                         onDoubleTap: {
@@ -341,13 +348,22 @@ struct PianoRollCanvasView: View {
                                 engine.freeYaw = 0.0; engine.freePitch = 0.45
                                 dragStartYaw = 0.0; dragStartPitch = 0.45
                             }
+                            if engine.keyZoom > 1.01 {
+                                engine.keyZoom = 1.0
+                                engine.keyPanFraction = 0.5
+                                pinchStartZoom = 1.0
+                            }
                         }
                     )
                     .simultaneousGesture(
-                        MagnificationGesture().onChanged { scale in
-                            let next = engine.lookaheadSec / Double(max(0.5, min(2.0, scale)))
-                            engine.lookaheadSec = max(1.0, min(30.0, next))
-                        }
+                        MagnificationGesture()
+                            .onChanged { scale in
+                                let next = pinchStartZoom * scale
+                                engine.keyZoom = max(1.0, min(3.2, next))
+                            }
+                            .onEnded { _ in
+                                pinchStartZoom = engine.keyZoom
+                            }
                     )
                 }
             }
@@ -373,16 +389,19 @@ struct PianoRollCanvasView: View {
     private func buildWaterfallKeyRects(width: CGFloat, lo: Int, hi: Int) -> [Int: (x: CGFloat, w: CGFloat)] {
         var whiteCount = 0
         for p in lo...hi where !GmInstruments.isBlackKey(p) { whiteCount += 1 }
-        let ww = width / CGFloat(max(1, whiteCount))
+        let zoom = max(1.0, min(3.2, engine.keyZoom))
+        let totalW = width * zoom
+        let panOffset = (totalW - width) * max(0.0, min(1.0, engine.keyPanFraction))
+        let ww = totalW / CGFloat(max(1, whiteCount))
         let bw = ww * 0.62
         var rects: [Int: (CGFloat, CGFloat)] = [:]
         var wIdx = 0
         for p in lo...hi {
             if !GmInstruments.isBlackKey(p) {
-                rects[p] = (CGFloat(wIdx) * ww, ww)
+                rects[p] = (CGFloat(wIdx) * ww - panOffset, ww)
                 wIdx += 1
             } else {
-                rects[p] = (CGFloat(wIdx) * ww - bw * 0.5, bw)
+                rects[p] = (CGFloat(wIdx) * ww - bw * 0.5 - panOffset, bw)
             }
         }
         return rects
@@ -390,10 +409,13 @@ struct PianoRollCanvasView: View {
 
     private func buildHorizontalKeyRects(height: CGFloat, lo: Int, hi: Int) -> [Int: (y: CGFloat, h: CGFloat)] {
         let count = max(1, hi - lo + 1)
-        let kh = height / CGFloat(count)
+        let zoom = max(1.0, min(3.2, engine.keyZoom))
+        let totalH = height * zoom
+        let panOffset = (totalH - height) * max(0.0, min(1.0, engine.keyPanFraction))
+        let kh = totalH / CGFloat(count)
         var rects: [Int: (CGFloat, CGFloat)] = [:]
         for p in lo...hi {
-            let y = height - CGFloat(p - lo + 1) * kh
+            let y = totalH - CGFloat(p - lo + 1) * kh - panOffset
             rects[p] = (y, kh)
         }
         return rects

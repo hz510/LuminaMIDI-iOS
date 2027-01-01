@@ -168,6 +168,8 @@ final class IOSAudioEngine: ObservableObject {
     @Published var stagePanelTab: StagePanelTab = .none {
         didSet { if !isRestoring { defaults.set(stagePanelTab.rawValue, forKey: "lm5_stageTab") } }
     }
+    @Published var keyZoom: CGFloat = 1.0
+    @Published var keyPanFraction: CGFloat = 0.5
     @Published var lookaheadSec: Double = 6.0 {
         didSet { if !isRestoring { defaults.set(lookaheadSec, forKey: "lm5_lookahead") } }
     }

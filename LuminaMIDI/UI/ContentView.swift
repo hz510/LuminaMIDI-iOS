@@ -154,7 +154,6 @@ struct ContentView: View {
                             activeSheet = .mixer
                         }
                     )
-                    .frame(maxWidth: isWide ? 600 : .infinity)
                     .padding(.horizontal, sidePad)
                     .padding(.bottom, isLandscape ? 2 : 6)
                 }
