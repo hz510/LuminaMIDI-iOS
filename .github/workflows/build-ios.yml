@@ -83,12 +83,12 @@ jobs:
 
           mkdir -p Payload
           cp -r build_out/LuminaMIDI.app Payload/
-          zip -r -y "$GITHUB_WORKSPACE/LuminaMIDI_ProMax_v8_Unsigned.ipa" Payload
-          ls -lh "$GITHUB_WORKSPACE/LuminaMIDI_ProMax_v8_Unsigned.ipa"
+          zip -r -y "$GITHUB_WORKSPACE/LuminaMIDI_ProMax_v9_Unsigned.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/LuminaMIDI_ProMax_v9_Unsigned.ipa"
 
       - name: Upload .ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LuminaMIDI-iOS-ProMax-v8-IPA
-          path: LuminaMIDI_ProMax_v8_Unsigned.ipa
+          name: LuminaMIDI-iOS-ProMax-v9-IPA
+          path: LuminaMIDI_ProMax_v9_Unsigned.ipa
           retention-days: 14
